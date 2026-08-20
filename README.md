@@ -5,6 +5,14 @@
 [![License: BSD 2-Clause](https://img.shields.io/badge/License-BSD%202--Clause-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-0.1.0-lightgrey.svg)](docs/building.md)
 [![Platforms](https://img.shields.io/badge/platforms-Fedora%20%7C%20Debian%20%7C%20Ubuntu%20LTS-orange.svg)](#supported-platforms)
+[![Status](https://img.shields.io/badge/status-untested-red.svg)](#status)
+
+**Home:** <https://github.com/blakemcbride/Tuxdom>
+
+> **Please read before using this.** Tuxdom is complete to its current stage, but it is
+> **untested**. It has not been validated in production or in any sustained real-world
+> deployment. Treat it as a working body of code to read, build, and experiment with — not
+> as something to put in front of an organization's logins yet. See [Status](#status).
 
 Tuxdom gives a small or medium-sized organization the most important corporate benefits of
 Microsoft Active Directory — one place to manage people, groups, computers, and who may sign
@@ -197,13 +205,29 @@ web application.
 
 ## Status
 
-Version 0.1.0. Version 2 added single sign-on, policy, software management, inventory, agent
-upgrades, and API credentials without adding operational surface — no new daemon, no queue,
-no scheduler, no alert lifecycle. The list of things that can be misconfigured is close to
-what it was in Version 1.
+**Version 0.1.0 — complete to its current stage, and untested.**
+
+Tuxdom is a project Blake McBride set out to build. What is here is finished to the point
+the plans describe: Version 2 added single sign-on, policy, software management, inventory,
+agent upgrades, and API credentials without adding operational surface — no new daemon, no
+queue, no scheduler, no alert lifecycle — so the list of things that can be misconfigured is
+close to what it was in Version 1.
+
+What has *not* happened is testing. The code has not been exercised in production, and the
+test suites under `tests/` have not been run to the point where anyone should rely on the
+result. A system that decides who may log in to a company's computers is exactly the kind of
+software that deserves to be proven before it is trusted, and that proving has not been done.
+
+Further development and testing will occur as time permits. Reports from anyone who builds
+it and finds where it breaks are welcome at
+<https://github.com/blakemcbride/Tuxdom/issues>.
 
 ## License
 
 BSD 2-Clause. See [LICENSE](LICENSE).
 
 Copyright (c) 2026, Blake McBride.
+
+---
+
+Tuxdom lives at <https://github.com/blakemcbride/Tuxdom>.
