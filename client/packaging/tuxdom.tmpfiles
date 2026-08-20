@@ -1,0 +1,12 @@
+d /run/tuxdom 0755 root root -
+#  0711, not 0700.  sshd runs the AuthorizedKeysCommand as an unprivileged user
+#  (see 60-tuxdom-ssh.conf), and that user has to be able to open the
+#  signed policy file to answer "which keys should this person be allowed".
+#  0711 grants traverse, not list: a path that is already known can be opened,
+#  the directory cannot be enumerated, and the offline credential cache beside
+#  it keeps its own 0600 -- so the secret stays unreadable either way.
+#
+#  The policy itself is not a secret.  It carries usernames, uids, group
+#  memberships and SSH *public* keys, all of which NSS already hands to every
+#  process on the machine.
+d /var/lib/tuxdom 0711 root root -

@@ -1,0 +1,58 @@
+<div>
+    <div class="tux-h1">Computer Groups</div>
+    <div class="tux-sub">
+        Name a set of machines once, so access rules can refer to it instead of
+        being rewritten every time a computer is added.
+    </div>
+
+    <div class="tux-toolbar">
+        <push-button id="cg-new">New group</push-button>
+        <push-button id="cg-open" disabled>Members</push-button>
+        <push-button id="cg-delete" disabled>Delete</push-button>
+        <div class="tux-spacer"></div>
+        <span class="tux-muted" id="cg-count"></span>
+    </div>
+
+    <div id="cg-grid" class="tux-grid" style="height: calc(100vh - 300px);"></div>
+
+    <popup id="cg-new-popup" width="430px" height="270px">
+        <popup-title>New computer group</popup-title>
+        <popup-body style="padding: 16px 20px;">
+            <div class="tux-form-row">
+                <label>Name</label>
+                <text-input id="ncg-name" style="width: 280px;"></text-input>
+            </div>
+            <div class="tux-form-row">
+                <label>Description</label>
+                <text-input id="ncg-description" style="width: 100%;"></text-input>
+            </div>
+            <div style="text-align:right; margin-top:14px;">
+                <push-button id="ncg-cancel">Cancel</push-button>
+                <push-button id="ncg-save">Create</push-button>
+            </div>
+        </popup-body>
+    </popup>
+
+    <popup id="cg-detail-popup" width="560px" height="540px">
+        <popup-title>Computer group</popup-title>
+        <popup-body style="padding: 16px 20px;">
+            <div class="tux-h2" id="cgd-title">&nbsp;</div>
+            <div class="tux-form-row">
+                <label>Name</label>
+                <text-input id="cgd-name" style="width: 280px;"></text-input>
+            </div>
+            <div class="tux-form-row">
+                <label>Description</label>
+                <text-input id="cgd-description" style="width: 100%;"></text-input>
+            </div>
+            <div class="tux-form-row">
+                <label>Computers in this group</label>
+                <div class="tux-checklist" id="cgd-members" style="max-height: 250px;"></div>
+            </div>
+            <div style="text-align:right; margin-top:10px;">
+                <push-button id="cgd-close">Close</push-button>
+                <push-button id="cgd-save">Save changes</push-button>
+            </div>
+        </popup-body>
+    </popup>
+</div>

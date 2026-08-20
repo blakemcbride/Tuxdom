@@ -1,0 +1,283 @@
+#!/usr/bin/env bash
+#
+# tuxdom -- wire the PAM and NSS modules into the system, reversibly.
+#
+# This is the single most dangerous thing the product does to a computer, so it
+# is a separate, readable script rather than a pile of system() calls inside the
+# C tool.  Anyone auditing "what does joining actually change" reads this file.
+#
+# The rules it exists to enforce:
+#
+#   - Never hand-edit /etc/pam.d/system-auth or /etc/nsswitch.conf.  Both are
+#     generated on Fedora.  authselect custom profiles are the supported,
+#     reversible mechanism, and it also writes its own backup.
+#   - Base the new profile on whatever is ALREADY selected, so an existing SSSD
+#     or custom setup is preserved rather than replaced.
+#   - Record the previous profile and its features so "leave" can put them back
+#     exactly.  Restoring "local with no features" would silently drop
+#     fingerprint login on a laptop that had it.
+#   - pam_unix stays ahead of our module, and "files" stays ahead of our NSS
+#     source, so local accounts never depend on this software to log in.
+#
+# Usage:  tuxdom-authselect enable | disable | status
+#
+set -euo pipefail
+
+PROFILE_NAME="tuxdom"
+CUSTOM_ID="custom/${PROFILE_NAME}"
+CUSTOM_DIR="/etc/authselect/custom/${PROFILE_NAME}"
+STATE_DIR="/var/lib/tuxdom"
+SAVED_STATE="${STATE_DIR}/authselect-previous"
+PAM_MODULE="pam_tuxdom.so"
+NSS_NAME="tuxdom"
+
+die() { echo "tuxdom-authselect: $*" >&2; exit 1; }
+
+require_root() {
+    [ "$(id -u)" -eq 0 ] || die "must be run as root"
+}
+
+# ---------------------------------------------------------------------------
+
+current_profile_id() {
+    authselect current --raw 2>/dev/null | head -1 | awk '{print $1}' || true
+}
+
+current_features() {
+    # "authselect current --raw" prints the profile id on the first line and
+    # one enabled feature per following line.
+    authselect current --raw 2>/dev/null | tail -n +2 || true
+}
+
+save_previous_state() {
+    local id features
+    id="$(current_profile_id)"
+    features="$(current_features | tr '\n' ' ')"
+
+    # Do not overwrite a saved state with our own profile -- re-running enable
+    # after a partial join would otherwise record tuxdom as the thing to
+    # restore, and leave would have nothing to go back to.
+    if [ -f "$SAVED_STATE" ]; then
+        return 0
+    fi
+    mkdir -p "$STATE_DIR"
+    {
+        echo "PROFILE=${id:-local}"
+        echo "FEATURES=${features}"
+    } > "$SAVED_STATE"
+    chmod 0600 "$SAVED_STATE"
+}
+
+# ---------------------------------------------------------------------------
+# PAM edits
+#
+# auth:     after pam_unix, so local passwords are tried first.
+# account:  user_unknown=ignore, so a local account falls through to pam_unix's
+#           verdict instead of being denied by us.
+# session:  optional, so a home-directory problem cannot fail a login for
+#           someone who has already authenticated and is authorized.
+# password: deliberately untouched.  Central passwords are changed in the
+#           console; pam_sm_chauthtok reports that rather than pretending.
+# ---------------------------------------------------------------------------
+
+#  A Kerberos ticket at login, when the organization runs a realm.
+#
+#  Its OWN pass, deliberately.  patch_pam_file returns early on a machine that
+#  already has our module, so anything added inside it would never reach a
+#  computer that was enrolled before Kerberos existed -- which is every computer
+#  in an organization that turns Kerberos on later, i.e. all of them.
+#
+#  OPTIONAL, both lines, and that is the whole safety argument: with no realm,
+#  an unreachable KDC, or a person with no principal, pam_krb5 fails and the
+#  login proceeds anyway.  "required" or "sufficient" here would make every desk
+#  in the organization depend on the KDC being up, which is exactly the Kerberos
+#  horror story this product exists to avoid.
+add_krb5_lines() {
+    local f="$1"
+    [ -f "$f" ] || return 0
+    grep -q "pam_krb5" "$f" && return 0
+    [ -f /usr/lib64/security/pam_krb5.so ] || [ -f /lib/x86_64-linux-gnu/security/pam_krb5.so ] || return 0
+
+    awk '
+        { print $0 }
+        /^auth[[:space:]]+sufficient[[:space:]]+pam_unix\.so/ && !kauth {
+            #  use_first_pass so nobody types their password twice.
+            printf "auth        optional                                     pam_krb5.so use_first_pass\n"
+            kauth = 1
+        }
+        /^session[[:space:]]+required[[:space:]]+pam_unix\.so/ && !ksess {
+            printf "session     optional                                     pam_krb5.so\n"
+            ksess = 1
+        }
+    ' "$f" > "${f}.sd-krb"
+
+    if [ "$(grep -c pam_krb5 "${f}.sd-krb" || true)" -eq 2 ]; then
+        cat "${f}.sd-krb" > "$f"
+    fi
+    rm -f "${f}.sd-krb"
+}
+
+patch_pam_file() {
+    local f="$1"
+    [ -f "$f" ] || return 0
+
+    if grep -q "$PAM_MODULE" "$f"; then
+        add_krb5_lines "$f"
+        return 0        # our module is already there; Kerberos may not be
+    fi
+
+    awk -v mod="$PAM_MODULE" '
+        {
+            print $0
+        }
+        # After the last pam_unix auth line, add ours.
+        /^auth[[:space:]]+sufficient[[:space:]]+pam_unix\.so/ && !auth_done {
+            printf "auth        sufficient                                   %s use_first_pass\n", mod
+            auth_done = 1
+        }
+        /^account[[:space:]]+required[[:space:]]+pam_unix\.so/ && !acct_done {
+            # pam_localuser first, and sufficient, so anyone in /etc/passwd --
+            # including the emergency administrator -- short-circuits here and
+            # never reaches our module.  Without it, an agent that is down makes
+            # our module return PAM_AUTHINFO_UNAVAIL, "default=bad" turns that
+            # into a denial, and sudo and login break for LOCAL accounts too.
+            # That is a lockout, and it is the reason Fedora ships this same
+            # line ahead of pam_sss in its sssd profile.
+            printf "account     sufficient                                   pam_localuser.so\n"
+            printf "account     [default=bad success=ok user_unknown=ignore] %s\n", mod
+            # A definite result for central users once our module has spoken.
+            printf "account     required                                     pam_permit.so\n"
+            acct_done = 1
+        }
+        /^session[[:space:]]+required[[:space:]]+pam_unix\.so/ && !sess_done {
+            printf "session     optional                                     %s\n", mod
+            sess_done = 1
+        }
+    ' "$f" > "${f}.sd-new"
+
+    # Kerberos lines go on after ours, on the fresh path as well.
+    # Refuse to install a file that did not actually gain all three lines.
+    local n
+    n="$(grep -c "$PAM_MODULE" "${f}.sd-new" || true)"
+    if [ "${n:-0}" -ne 3 ]; then
+        rm -f "${f}.sd-new"
+        die "could not patch $f (expected 3 module lines, produced ${n:-0}); nothing was changed"
+    fi
+    # The local-user short-circuit is a safety property, not a nicety: without it
+    # a stopped agent denies account management to local accounts as well.
+    if ! grep -q "pam_localuser.so" "${f}.sd-new"; then
+        rm -f "${f}.sd-new"
+        die "could not patch $f (local-account short-circuit missing); nothing was changed"
+    fi
+    mv "${f}.sd-new" "$f"
+    #  Kerberos last, on the newly written file, so the two passes compose the
+    #  same way whether this machine was enrolled before or after the realm.
+    add_krb5_lines "$f"
+}
+
+patch_nsswitch() {
+    local f="$1"
+    [ -f "$f" ] || return 0
+
+    if grep -q "$NSS_NAME" "$f"; then
+        return 0
+    fi
+
+    # The group line needs its own [SUCCESS=merge] before our source.  Without
+    # it glibc stops at the first source that returns the group, so a central
+    # user who is also in a local group gets one membership list instead of the
+    # union -- and since the sudo grant is delivered as group membership, that
+    # breaks sudo in a way that looks like a policy bug.
+    sed -i \
+        -e "s/^\(passwd:.*\)$/\1 ${NSS_NAME}/" \
+        -e "s/^\(shadow:.*\)$/\1 ${NSS_NAME}/" \
+        -e "s/^\(group:.*\)$/\1 [SUCCESS=merge] ${NSS_NAME}/" \
+        "$f"
+
+    grep -q "^passwd:.*${NSS_NAME}" "$f" || die "could not patch $f"
+}
+
+# ---------------------------------------------------------------------------
+
+cmd_enable() {
+    require_root
+    command -v authselect >/dev/null 2>&1 || die "authselect is not installed"
+
+    save_previous_state
+
+    local base
+    base="$(current_profile_id)"
+    case "$base" in
+        ""|custom/*) base="local" ;;    # never base a profile on ourselves
+    esac
+
+    if [ ! -d "$CUSTOM_DIR" ]; then
+        authselect create-profile "$PROFILE_NAME" --base-on "$base" --symlink-meta >/dev/null
+    fi
+
+    patch_pam_file "${CUSTOM_DIR}/system-auth"
+    patch_pam_file "${CUSTOM_DIR}/password-auth"
+    patch_nsswitch "${CUSTOM_DIR}/nsswitch.conf"
+
+    # Carry the previously enabled features across.  Dropping them here is how a
+    # laptop silently loses fingerprint login on join.
+    local features
+    features="$(sed -n 's/^FEATURES=//p' "$SAVED_STATE" 2>/dev/null || true)"
+
+    # shellcheck disable=SC2086
+    authselect select "$CUSTOM_ID" $features --force --backup="tuxdom-pre-join" >/dev/null
+
+    echo "tuxdom-authselect: enabled ${CUSTOM_ID} (was ${base}${features:+ with $features})"
+}
+
+cmd_disable() {
+    require_root
+    command -v authselect >/dev/null 2>&1 || die "authselect is not installed"
+
+    local profile features
+    if [ -f "$SAVED_STATE" ]; then
+        profile="$(sed -n 's/^PROFILE=//p' "$SAVED_STATE")"
+        features="$(sed -n 's/^FEATURES=//p' "$SAVED_STATE")"
+    else
+        # No saved state means we cannot know what was there before.  "local"
+        # with no features is the Fedora default and always leaves a machine
+        # that can log in with local accounts, which is the property that
+        # matters most here.
+        profile="local"
+        features=""
+        echo "tuxdom-authselect: no saved state; restoring the default 'local' profile" >&2
+    fi
+    case "$profile" in
+        ""|custom/tuxdom) profile="local" ;;
+    esac
+
+    # shellcheck disable=SC2086
+    authselect select "$profile" $features --force >/dev/null
+
+    authselect remove-profile "$PROFILE_NAME" --force >/dev/null 2>&1 || true
+    rm -f "$SAVED_STATE"
+
+    echo "tuxdom-authselect: restored ${profile}${features:+ with $features}"
+}
+
+cmd_status() {
+    echo "Current profile:   $(current_profile_id || echo unknown)"
+    echo "Enabled features:  $(current_features | tr '\n' ' ')"
+    if [ -f "$SAVED_STATE" ]; then
+        echo "Saved for restore: $(sed -n 's/^PROFILE=//p' "$SAVED_STATE") $(sed -n 's/^FEATURES=//p' "$SAVED_STATE")"
+    else
+        echo "Saved for restore: (none -- not joined)"
+    fi
+    if [ -f /etc/nsswitch.conf ]; then
+        echo "nsswitch passwd:   $(grep '^passwd:' /etc/nsswitch.conf || true)"
+        echo "nsswitch group:    $(grep '^group:'  /etc/nsswitch.conf || true)"
+    fi
+    grep -h "$PAM_MODULE" /etc/pam.d/system-auth 2>/dev/null | sed 's/^/PAM: /' || true
+}
+
+case "${1:-}" in
+    enable)  cmd_enable ;;
+    disable) cmd_disable ;;
+    status)  cmd_status ;;
+    *) echo "Usage: tuxdom-authselect enable|disable|status" >&2; exit 1 ;;
+esac

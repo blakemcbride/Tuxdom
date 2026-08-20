@@ -1,0 +1,14 @@
+[Unit]
+Description=Tuxdom Kerberos administration request
+Documentation=man:tuxdom-server(8)
+
+[Service]
+#  One short-lived root process per request, with the socket as its standard
+#  input and output.  Nothing persistent runs as root: a request that hangs
+#  dies with its connection rather than leaving a privileged daemon behind.
+Type=oneshot
+ExecStart=/usr/libexec/tuxdom-server/tuxdom-kerberos
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=120

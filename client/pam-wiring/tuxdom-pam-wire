@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+#
+# tuxdom -- pick the right PAM/NSS wiring mechanism for this system.
+#
+# Wiring PAM and NSS is the single most dangerous thing the product does to a
+# computer, and the two supported distributions do it by entirely different
+# means: Fedora generates /etc/pam.d/system-auth and /etc/nsswitch.conf through
+# authselect, Debian assembles /etc/pam.d/common-* through pam-auth-update and
+# leaves nsswitch.conf to be edited.  Neither mechanism can be used on the other
+# system, and a single script trying to do both would be the least readable file
+# in the product -- which matters, because "what does joining actually change?"
+# should be answerable by reading one file.
+#
+# So each distribution gets its own script, and this picks between them.  It
+# dispatches on the mechanism that is actually present rather than on
+# /etc/os-release, so a derivative distribution works without being named here.
+#
+# Usage:  tuxdom-pam-wire enable | disable | status
+#
+set -euo pipefail
+
+DIR="$(cd "$(dirname "$0")" && pwd)"
+
+die() { echo "tuxdom-pam-wire: $*" >&2; exit 1; }
+
+# On "disable" prefer whichever backend actually left state behind.  A machine
+# that somehow has both tools installed must be unwired by the one that wired
+# it, or leave would report success while the machine stayed joined.
+if [ "${1:-}" = "disable" ]; then
+    if [ -f /usr/share/pam-configs/tuxdom ]; then
+        exec "$DIR/tuxdom-pam-auth-update" "$@"
+    fi
+    if [ -d /etc/authselect/custom/tuxdom ]; then
+        exec "$DIR/tuxdom-authselect" "$@"
+    fi
+fi
+
+if command -v authselect >/dev/null 2>&1; then
+    exec "$DIR/tuxdom-authselect" "$@"
+fi
+
+if command -v pam-auth-update >/dev/null 2>&1; then
+    exec "$DIR/tuxdom-pam-auth-update" "$@"
+fi
+
+die "no supported PAM configuration mechanism found (need authselect or pam-auth-update).
+This computer's distribution is not one tuxdom knows how to configure
+safely, and guessing by hand-editing /etc/pam.d is how machines get locked out.
+Nothing has been changed."

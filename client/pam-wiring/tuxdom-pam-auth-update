@@ -1,0 +1,391 @@
+#!/usr/bin/env bash
+#
+# tuxdom -- wire the PAM and NSS modules into a Debian system, reversibly.
+#
+# The Debian counterpart of tuxdom-authselect.  Same contract, same safety rules,
+# different mechanism: Debian has no authselect.  PAM is assembled by
+# pam-auth-update from profile fragments in /usr/share/pam-configs, and
+# /etc/nsswitch.conf is an ordinary hand-edited file with nothing generating it.
+#
+# The rules this enforces are the same ones the Fedora script enforces, because
+# they are properties of the product, not of the distribution:
+#
+#   - Never hand-edit /etc/pam.d/common-*.  They are generated.  Dropping a
+#     profile into /usr/share/pam-configs and letting pam-auth-update assemble
+#     the stack is the supported, reversible mechanism.
+#   - pam_unix stays ahead of our module, and "files" stays ahead of our NSS
+#     source, so local accounts never depend on this software to log in.
+#   - pam_localuser short-circuits account management for anyone in
+#     /etc/passwd, so a stopped agent cannot deny sudo or login to a local
+#     account.
+#   - Record what was there before so "leave" puts it back.  nsswitch.conf is
+#     not generated here, so we take our own backup of it.
+#
+# Usage:  tuxdom-pam-auth-update enable | disable | status
+#
+set -euo pipefail
+
+# pam-auth-update goes through debconf, which prints a warning about having no
+# controlling terminal every time it is run from a non-interactive context --
+# which is every time we run it.  Joining a computer is alarming enough without
+# unexplained debconf errors scrolling past, and the answer is not interactive
+# anyway: the profile ships Default: yes.
+export DEBIAN_FRONTEND=noninteractive
+
+PROFILE_NAME="tuxdom"
+PAM_CONFIG="/usr/share/pam-configs/${PROFILE_NAME}"
+NSSWITCH="/etc/nsswitch.conf"
+STATE_DIR="/var/lib/tuxdom"
+NSS_BACKUP="${STATE_DIR}/nsswitch.conf-previous"
+PAM_MODULE="pam_tuxdom.so"
+NSS_NAME="tuxdom"
+
+die() { echo "tuxdom-pam-auth-update: $*" >&2; exit 1; }
+
+require_root() {
+    [ "$(id -u)" -eq 0 ] || die "must be run as root"
+}
+
+# ---------------------------------------------------------------------------
+# The pam-auth-update profile.
+#
+# Priority 128 against pam_unix's 256.  pam-auth-update orders Primary modules
+# by descending priority, so anything below 256 lands after pam_unix -- which is
+# the ordering the whole lockout story depends on.  It is written as a number
+# rather than a comment because pam-auth-update has no "after unix" syntax.
+#
+# Account is Additional rather than Primary.  As Primary our module would be
+# chained into pam_unix's own success/deny jumps, and a machine whose agent is
+# down would have that chain decide the fate of local accounts too.  As
+# Additional it runs after pam_unix has already reached a verdict, and the
+# pam_localuser line in front of it means a local account never reaches our
+# module at all.
+#
+# The relative jump (success=1) skips exactly the line after it, which is ours.
+# cmd_enable verifies that the generated stack really has that shape rather than
+# trusting it, because an off-by-one here is a lockout.
+# ---------------------------------------------------------------------------
+
+# Kerberos, when the module is installed.
+#
+# These lines live in OUR profile, ahead of our own module, rather than being
+# delegated to the "krb5" profile that libpam-krb5 ships.  That profile is
+# wrong for this product in three separate ways, and enabling it alongside this
+# one is worse than not having Kerberos at all:
+#
+#   * it is Primary at priority 704, so it would run BEFORE pam_unix and before
+#     our module, and its [success=end] would end the auth stack on success --
+#     our module would never run, so no offline credential would ever be
+#     cached, and the machine would stop working the moment it left the
+#     network;
+#   * it declares "account required pam_krb5.so", which makes every login on
+#     every machine depend on the KDC answering.  That is the fleet-wide
+#     lockout this product exists to avoid, and the Fedora side asserts against
+#     it in its tests;
+#   * it takes over Password as Primary, competing with the server for
+#     ownership of the password.  Here the server owns it and writes it to both
+#     stores in one operation; two owners is the drift that makes people hate
+#     Kerberos.
+#
+# So: auth and session only, both optional, ahead of our module -- which
+# reproduces exactly the order the Fedora stack has been verified to produce.
+# Optional is the whole safety argument: with no realm, an unreachable KDC, or
+# a person with no principal, pam_krb5 fails and the login proceeds anyway.
+#
+# minimum_uid=1000 keeps pam_krb5 away from local accounts; centrally allocated
+# uids start far above it.
+# libpam-krb5 ships a profile marked "Default: yes", so merely installing it --
+# which this package does, as a dependency -- enables Kerberos PAM lines that
+# are wrong here for the three reasons above.  Every Debian install would
+# otherwise fail the verification below, so the profile is turned off as part
+# of enabling ours rather than left for a person to discover.
+#
+# Only that one profile is touched, and only when it is actually enabled.  What
+# replaces it is not "no Kerberos" but our own lines, which do the same job in
+# the order this product needs.
+disable_distro_krb5_profile() {
+    [ -f /usr/share/pam-configs/krb5 ] || return 0
+    grep -q 'pam_krb5\.so' /etc/pam.d/common-account 2>/dev/null || return 0
+
+    echo "tuxdom-pam-auth-update: disabling the distribution's 'krb5' PAM profile;" >&2
+    echo "  this package supplies its own Kerberos lines, optional and ordered" >&2
+    echo "  so that an unreachable Kerberos server cannot stop anyone logging in." >&2
+    DEBIAN_FRONTEND=noninteractive pam-auth-update --disable krb5 >/dev/null 2>&1 || true
+}
+
+krb5_module_present() {
+    [ -f /lib/x86_64-linux-gnu/security/pam_krb5.so ] \
+        || [ -f /usr/lib/x86_64-linux-gnu/security/pam_krb5.so ] \
+        || [ -n "$(find /usr/lib /lib -maxdepth 3 -name pam_krb5.so -print -quit 2>/dev/null)" ]
+}
+
+# NOTE: these emit through a helper that APPENDS, rather than being substituted
+# into a heredoc with $(...).  Command substitution strips trailing newlines, so
+# an optional line and the line after it silently became one line -- which made
+# "[success=end default=ignore] pam_tuxdom.so" into arguments to
+# pam_krb5 and left our module out of the auth stack entirely.  It generated a
+# valid-looking file and no error.
+emit() {
+    printf '%s\n' "$1" >> "$PAM_CONFIG"
+}
+
+# Bracketed control, not the word "optional", inside a Primary block.
+#
+# pam-auth-update rewrites "success=end" into numeric jumps when it assembles a
+# Primary block, and its parser expects every line in that block to carry a
+# bracketed control field.  A bare "optional" silently broke the rewrite: the
+# emitted stack had half of the NEXT line's control field appended to the krb5
+# line, and the file it produced was accepted without complaint.
+#
+# [success=ok default=ignore] is what "optional" means here anyway -- carry on
+# to the next module whatever happens -- so nothing is given up by spelling it
+# this way.  The session block is Additional, not Primary, so a plain
+# "optional" is correct there.
+emit_krb5() {   # emit_krb5 <options>
+    krb5_module_present || return 0
+    printf '\t[success=ok default=ignore]\tpam_krb5.so minimum_uid=1000%s\n' "$1" >> "$PAM_CONFIG"
+}
+
+emit_krb5_session() {
+    krb5_module_present || return 0
+    printf '\toptional\tpam_krb5.so minimum_uid=1000\n' >> "$PAM_CONFIG"
+}
+
+write_pam_profile() {
+    : > "$PAM_CONFIG"
+    emit "Name: tuxdom central authentication"
+    emit "Default: yes"
+    emit "Priority: 128"
+
+    emit "Auth-Type: Primary"
+    emit "Auth:"
+    emit_krb5 " try_first_pass"
+    printf '\t[success=end default=ignore]\t%s use_first_pass\n' "$PAM_MODULE" >> "$PAM_CONFIG"
+
+    emit "Auth-Initial:"
+    emit_krb5 ""
+    printf '\t[success=end default=ignore]\t%s\n' "$PAM_MODULE" >> "$PAM_CONFIG"
+
+    emit "Account-Type: Additional"
+    emit "Account:"
+    printf '\t[success=1 default=ignore]\tpam_localuser.so\n' >> "$PAM_CONFIG"
+    printf '\t[default=bad success=ok user_unknown=ignore]\t%s\n' "$PAM_MODULE" >> "$PAM_CONFIG"
+
+    emit "Session-Type: Additional"
+    emit "Session:"
+    emit_krb5_session
+    printf '\toptional\t%s\n' "$PAM_MODULE" >> "$PAM_CONFIG"
+
+    chmod 0644 "$PAM_CONFIG"
+}
+
+# Confirm the generated stack is what we intended before declaring success.
+# pam-auth-update assembles the file; this checks the result, so a change in how
+# it orders things shows up here instead of at someone's login prompt.
+verify_pam_stack() {
+    local auth="/etc/pam.d/common-auth"
+    local acct="/etc/pam.d/common-account"
+
+    grep -q "$PAM_MODULE" "$auth" || die "pam-auth-update did not add ${PAM_MODULE} to ${auth}"
+    grep -q "$PAM_MODULE" "$acct" || die "pam-auth-update did not add ${PAM_MODULE} to ${acct}"
+
+    # pam_unix must be reached before we are, on both stacks.
+    local u_line s_line
+    u_line="$(grep -n 'pam_unix\.so' "$auth" | head -1 | cut -d: -f1)"
+    s_line="$(grep -n "$PAM_MODULE" "$auth" | head -1 | cut -d: -f1)"
+    [ -n "$u_line" ] && [ -n "$s_line" ] && [ "$u_line" -lt "$s_line" ] \
+        || die "in ${auth}, ${PAM_MODULE} is not after pam_unix.so; refusing to leave the machine like this"
+
+    u_line="$(grep -n 'pam_unix\.so' "$acct" | head -1 | cut -d: -f1)"
+    s_line="$(grep -n "$PAM_MODULE" "$acct" | head -1 | cut -d: -f1)"
+    [ -n "$u_line" ] && [ -n "$s_line" ] && [ "$u_line" -lt "$s_line" ] \
+        || die "in ${acct}, ${PAM_MODULE} is not after pam_unix.so; refusing to leave the machine like this"
+
+    # The local-account short-circuit must sit immediately before our module.
+    # This is the line that keeps a stopped agent from locking local accounts
+    # out of sudo, so it is checked positionally, not just for presence.
+    local l_line
+    l_line="$(grep -n 'pam_localuser\.so' "$acct" | head -1 | cut -d: -f1)"
+    [ -n "$l_line" ] || die "pam_localuser.so missing from ${acct}; refusing to continue"
+    [ "$((l_line + 1))" -eq "$s_line" ] \
+        || die "pam_localuser.so is not immediately before ${PAM_MODULE} in ${acct} (line $l_line vs $s_line); the jump would skip the wrong line"
+
+    verify_krb5_stack "$auth" "$acct"
+}
+
+# Kerberos, checked as carefully as the rest, because every way of getting it
+# wrong here is silent at install time and expensive later.
+verify_krb5_stack() {
+    local auth="$1" acct="$2"
+
+    grep -q 'pam_krb5\.so' "$auth" || return 0    # not installed; nothing to check
+
+    # No line may mention both modules.  When the two were accidentally joined
+    # into one line, everything after pam_krb5.so became ARGUMENTS to it and
+    # our module dropped out of the stack completely -- and the earlier checks
+    # here all passed, because each one only asked whether a name appeared.
+    if grep -h 'pam_krb5\.so' "$auth" | grep -q "$PAM_MODULE"; then
+        die "in ${auth}, pam_krb5.so and ${PAM_MODULE} are on the same line; ${PAM_MODULE} is being passed as an argument and is not in the stack"
+    fi
+
+    # It must come BEFORE our module.  Our line ends the stack on success, so
+    # krb5 placed after it would simply never run and nobody would ever get a
+    # ticket -- a failure with no error message anywhere.
+    local k_line m_line
+    k_line="$(grep -n 'pam_krb5\.so' "$auth" | head -1 | cut -d: -f1)"
+    m_line="$(grep -n "$PAM_MODULE" "$auth" | head -1 | cut -d: -f1)"
+    [ -n "$k_line" ] && [ "$k_line" -lt "$m_line" ] \
+        || die "in ${auth}, pam_krb5.so is not before ${PAM_MODULE}; nobody would receive a Kerberos ticket"
+
+    # It must be optional on every line it appears on.  "required" or
+    # "sufficient" makes every login on this machine depend on the KDC being
+    # reachable, which is the fleet-wide lockout this product exists to avoid.
+    # Checked by MEANING, not by the word.  A Primary block needs a bracketed
+    # control field, so the auth line reads [success=ok default=ignore] -- which
+    # is what optional means -- while the session line, in an Additional block,
+    # can say optional outright.  An earlier version of this check demanded the
+    # literal word and rejected its own correct output.
+    #
+    # What must never appear is a control that can fail the stack: required,
+    # requisite, sufficient, or a bracket that dies on anything.
+    local bad
+    bad="$(grep -h 'pam_krb5\.so' "$auth" "$acct" /etc/pam.d/common-session 2>/dev/null \
+           | grep -E '(required|requisite|sufficient)|default=(bad|die)' || true)"
+    if [ -n "$bad" ]; then
+        die "pam_krb5.so is present on a line that is not optional:
+  $bad
+A login here would depend on the Kerberos server answering.  If the 'krb5'
+pam-auth-update profile is enabled, disable it -- this package supplies its own
+Kerberos lines, deliberately optional and correctly ordered:
+  pam-auth-update --disable krb5"
+    fi
+
+    # And it must not be managing passwords: this server owns the password and
+    # writes it to both stores in one operation.  A second owner is the drift
+    # that makes people hate Kerberos.
+    if grep -q 'pam_krb5\.so' /etc/pam.d/common-password 2>/dev/null; then
+        die "pam_krb5.so is in /etc/pam.d/common-password; passwords here are set centrally.
+Disable the distribution's Kerberos PAM profile:  pam-auth-update --disable krb5"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# nsswitch.conf
+#
+# Not generated on Debian, so we edit it and keep our own backup.  The group
+# line needs [SUCCESS=merge] before our source: without it glibc stops at the
+# first source that answers, so a central user who is also in a local group gets
+# one membership list instead of the union -- and since the sudo grant is
+# delivered as group membership, that breaks sudo in a way that looks like a
+# policy bug.
+# ---------------------------------------------------------------------------
+
+patch_nsswitch() {
+    [ -f "$NSSWITCH" ] || die "$NSSWITCH does not exist"
+
+    if grep -q "$NSS_NAME" "$NSSWITCH"; then
+        return 0
+    fi
+
+    mkdir -p "$STATE_DIR"
+    if [ ! -f "$NSS_BACKUP" ]; then
+        cp -a "$NSSWITCH" "$NSS_BACKUP"
+        chmod 0600 "$NSS_BACKUP"
+    fi
+
+    local tmp="${NSSWITCH}.sd-new"
+    sed -e "s/^\(passwd:.*\)$/\1 ${NSS_NAME}/" \
+        -e "s/^\(shadow:.*\)$/\1 ${NSS_NAME}/" \
+        -e "s/^\(group:.*\)$/\1 [SUCCESS=merge] ${NSS_NAME}/" \
+        "$NSSWITCH" > "$tmp"
+
+    # Refuse to install a file that did not gain all three, rather than leaving
+    # a half-wired machine behind.
+    local n
+    n="$(grep -c "$NSS_NAME" "$tmp" || true)"
+    if [ "${n:-0}" -ne 3 ]; then
+        rm -f "$tmp"
+        die "could not patch $NSSWITCH (expected 3 entries, produced ${n:-0}); nothing was changed"
+    fi
+    grep -q "^passwd:.*files.*${NSS_NAME}" "$tmp" \
+        || { rm -f "$tmp"; die "'files' must stay ahead of ${NSS_NAME} on the passwd line; nothing was changed"; }
+
+    cat "$tmp" > "$NSSWITCH"        # preserve the original inode/mode
+    rm -f "$tmp"
+}
+
+restore_nsswitch() {
+    if [ -f "$NSS_BACKUP" ]; then
+        cat "$NSS_BACKUP" > "$NSSWITCH"
+        rm -f "$NSS_BACKUP"
+        return 0
+    fi
+    # No backup: strip our entries rather than leaving them pointing at a module
+    # that is about to be removed.
+    sed -i -e "s/ \[SUCCESS=merge\] ${NSS_NAME}//" -e "s/ ${NSS_NAME}//" "$NSSWITCH"
+}
+
+# ---------------------------------------------------------------------------
+
+cmd_enable() {
+    require_root
+    command -v pam-auth-update >/dev/null 2>&1 || die "pam-auth-update is not installed (libpam-runtime)"
+    [ -e "/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo x86_64-linux-gnu)/security/pam_localuser.so" ] \
+        || [ -e "/lib/security/pam_localuser.so" ] \
+        || die "pam_localuser.so is missing (libpam-modules); refusing to wire PAM without the local-account short-circuit"
+
+    disable_distro_krb5_profile
+    write_pam_profile
+    pam-auth-update --package >/dev/null
+    verify_pam_stack
+    patch_nsswitch
+
+    echo "tuxdom-pam-auth-update: enabled ${PROFILE_NAME} (pam-auth-update profile + nsswitch.conf)"
+}
+
+cmd_disable() {
+    require_root
+
+    if command -v pam-auth-update >/dev/null 2>&1 && [ -f "$PAM_CONFIG" ]; then
+        # Remove the profile from the generated stacks *before* deleting it;
+        # pam-auth-update needs the file to know what it is removing.
+        pam-auth-update --package --remove "$PROFILE_NAME" >/dev/null 2>&1 || true
+    fi
+    rm -f "$PAM_CONFIG"
+    # A second run with the profile gone reasserts the stack without us.
+    if command -v pam-auth-update >/dev/null 2>&1; then
+        pam-auth-update --package >/dev/null 2>&1 || true
+    fi
+
+    restore_nsswitch
+
+    if grep -q "$PAM_MODULE" /etc/pam.d/common-auth /etc/pam.d/common-account 2>/dev/null; then
+        die "${PAM_MODULE} is still referenced in /etc/pam.d/common-*; the machine is still wired to this software"
+    fi
+
+    echo "tuxdom-pam-auth-update: restored the stock PAM stack and nsswitch.conf"
+}
+
+cmd_status() {
+    echo "Mechanism:         pam-auth-update (Debian)"
+    if [ -f "$PAM_CONFIG" ]; then
+        echo "Profile:           installed ($PAM_CONFIG)"
+    else
+        echo "Profile:           (none -- not joined)"
+    fi
+    if [ -f "$NSS_BACKUP" ]; then
+        echo "Saved for restore: $NSS_BACKUP"
+    else
+        echo "Saved for restore: (none -- not joined)"
+    fi
+    echo "nsswitch passwd:   $(grep '^passwd:' "$NSSWITCH" 2>/dev/null || true)"
+    echo "nsswitch group:    $(grep '^group:'  "$NSSWITCH" 2>/dev/null || true)"
+    grep -h "$PAM_MODULE" /etc/pam.d/common-auth /etc/pam.d/common-account 2>/dev/null | sed 's/^/PAM: /' || true
+}
+
+case "${1:-}" in
+    enable)  cmd_enable ;;
+    disable) cmd_disable ;;
+    status)  cmd_status ;;
+    *) echo "Usage: tuxdom-pam-auth-update enable|disable|status" >&2; exit 1 ;;
+esac

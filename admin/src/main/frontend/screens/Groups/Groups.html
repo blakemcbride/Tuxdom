@@ -1,0 +1,70 @@
+<div>
+    <div class="tux-h1">Groups</div>
+    <div class="tux-sub">
+        Groups are how access is granted. Put people in groups, then allow groups
+        onto computers.
+    </div>
+
+    <div class="tux-toolbar">
+        <text-input id="g-search" placeholder="Search groups" style="width: 240px;"></text-input>
+        <push-button id="g-new">New group</push-button>
+        <push-button id="g-open" disabled>Members</push-button>
+        <push-button id="g-delete" disabled>Delete</push-button>
+        <div class="tux-spacer"></div>
+        <span class="tux-muted" id="g-count"></span>
+    </div>
+
+    <div id="g-grid" class="tux-grid"></div>
+
+    <popup id="g-new-popup" width="430px" height="290px">
+        <popup-title>New group</popup-title>
+        <popup-body style="padding: 16px 20px;">
+            <div class="tux-form-row">
+                <label>Name</label>
+                <text-input id="ng-name" style="width: 240px;"></text-input>
+                <div class="tux-muted" style="font-size:12px; margin-top:3px;">
+                    Lower-case letters, digits, hyphen and underscore. This becomes the
+                    POSIX group name and cannot be changed later.
+                </div>
+            </div>
+            <div class="tux-form-row">
+                <label>Description</label>
+                <text-input id="ng-description" style="width: 100%;"></text-input>
+            </div>
+            <div style="text-align:right; margin-top:14px;">
+                <push-button id="ng-cancel">Cancel</push-button>
+                <push-button id="ng-save">Create</push-button>
+            </div>
+        </popup-body>
+    </popup>
+
+    <popup id="g-detail-popup" width="560px" height="560px">
+        <popup-title>Group</popup-title>
+        <popup-body style="padding: 16px 20px;">
+            <div class="tux-h2" id="gd-title">&nbsp;</div>
+
+            <div class="tux-card" style="margin-bottom:12px;">
+                <div class="tux-detail-row"><div class="tux-detail-k">Name</div><div id="gd-name"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">POSIX gid</div><div id="gd-gid"></div></div>
+            </div>
+
+            <div class="tux-form-row">
+                <label>Description</label>
+                <text-input id="gd-description" style="width: 100%;"></text-input>
+            </div>
+            <div class="tux-form-row">
+                <check-box id="gd-enabled">Group is active</check-box>
+            </div>
+
+            <div class="tux-form-row">
+                <label>Members</label>
+                <div class="tux-checklist" id="gd-members" style="max-height: 260px;"></div>
+            </div>
+
+            <div style="text-align:right; margin-top:10px;">
+                <push-button id="gd-close">Close</push-button>
+                <push-button id="gd-save">Save changes</push-button>
+            </div>
+        </popup-body>
+    </popup>
+</div>

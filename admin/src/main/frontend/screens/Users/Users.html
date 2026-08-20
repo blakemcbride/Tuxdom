@@ -1,0 +1,123 @@
+<div>
+    <div class="tux-h1">Users</div>
+    <div class="tux-sub">People who can sign in to computers in this organization.</div>
+
+    <div class="tux-toolbar">
+        <text-input id="u-search" placeholder="Search name or email" style="width: 260px;"></text-input>
+        <push-button id="u-new">New user</push-button>
+        <push-button id="u-open" disabled>Open</push-button>
+        <push-button id="u-disable" disabled>Disable</push-button>
+        <push-button id="u-enable" disabled>Enable</push-button>
+        <push-button id="u-password" disabled>Set password</push-button>
+        <push-button id="u-delete" disabled>Delete</push-button>
+        <div class="tux-spacer"></div>
+        <span class="tux-muted" id="u-count"></span>
+    </div>
+
+    <div id="u-grid" class="tux-grid"></div>
+
+    <!-- ------------------------------------------------------------ new -- -->
+    <popup id="u-new-popup" width="440px" height="430px">
+        <popup-title>New user</popup-title>
+        <popup-body style="padding: 16px 20px;">
+            <div class="tux-form-row">
+                <label>Login name</label>
+                <text-input id="nu-username" style="width: 240px;"></text-input>
+                <div class="tux-muted" style="font-size:12px; margin-top:3px;">
+                    Lower-case letters, digits, hyphen and underscore. This becomes the
+                    POSIX user name and cannot be changed later.
+                </div>
+            </div>
+            <div class="tux-form-row">
+                <label>Full name</label>
+                <text-input id="nu-display" style="width: 300px;"></text-input>
+            </div>
+            <div class="tux-form-row">
+                <label>Email</label>
+                <text-input id="nu-email" style="width: 300px;"></text-input>
+            </div>
+            <div class="tux-form-row">
+                <label>Password</label>
+                <text-input id="nu-password" password style="width: 240px;"></text-input>
+            </div>
+            <div class="tux-form-row">
+                <check-box id="nu-admin">Can administer this organization</check-box>
+            </div>
+            <div style="text-align:right; margin-top:10px;">
+                <push-button id="nu-cancel">Cancel</push-button>
+                <push-button id="nu-save">Create</push-button>
+            </div>
+        </popup-body>
+    </popup>
+
+    <!-- --------------------------------------------------------- detail -- -->
+    <popup id="u-detail-popup" width="640px" height="620px">
+        <popup-title>User</popup-title>
+        <popup-body style="padding: 16px 20px;">
+
+            <div class="tux-h2" id="ud-title">&nbsp;</div>
+
+            <div class="tux-card" style="margin-bottom:12px;">
+                <div class="tux-detail-row"><div class="tux-detail-k">Login name</div><div id="ud-username"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">Status</div><div id="ud-status"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">POSIX uid / gid</div><div id="ud-ids"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">Last sign-in</div><div id="ud-lastauth"></div></div>
+            </div>
+
+            <div class="tux-form-row">
+                <label>Full name</label>
+                <text-input id="ud-display" style="width: 300px;"></text-input>
+            </div>
+            <div class="tux-form-row">
+                <label>Email</label>
+                <text-input id="ud-email" style="width: 300px;"></text-input>
+            </div>
+            <div class="tux-form-row">
+                <label>Notes &mdash; why this account exists</label>
+                <text-input id="ud-notes" style="width: 100%;"></text-input>
+            </div>
+            <div class="tux-form-row">
+                <check-box id="ud-admin">Can administer this organization</check-box>
+            </div>
+
+            <div class="tux-form-row">
+                <label>Groups &mdash; this is what the person can access</label>
+                <div class="tux-checklist" id="ud-groups"></div>
+            </div>
+
+            <div class="tux-form-row">
+                <label>Computers this person can sign in to</label>
+                <div id="ud-access" class="tux-muted" style="font-size:13px;"></div>
+            </div>
+
+            <div class="tux-form-row">
+                <label>Recent activity</label>
+                <div id="ud-activity" class="tux-muted" style="font-size:13px;"></div>
+            </div>
+
+            <div style="text-align:right; margin-top:10px;">
+                <push-button id="ud-close">Close</push-button>
+                <push-button id="ud-save">Save changes</push-button>
+            </div>
+        </popup-body>
+    </popup>
+
+    <!-- ------------------------------------------------------- password -- -->
+    <popup id="u-pw-popup" width="400px" height="230px">
+        <popup-title>Set password</popup-title>
+        <popup-body style="padding: 16px 20px;">
+            <div class="tux-sub" id="pw-who">&nbsp;</div>
+            <div class="tux-form-row">
+                <label>New password</label>
+                <text-input id="pw-value" password style="width: 240px;"></text-input>
+            </div>
+            <div class="tux-muted" style="font-size:12px;">
+                This is the password the person uses to sign in to their computers.
+            </div>
+            <div style="text-align:right; margin-top:16px;">
+                <push-button id="pw-cancel">Cancel</push-button>
+                <push-button id="pw-save">Set password</push-button>
+            </div>
+        </popup-body>
+    </popup>
+</div>

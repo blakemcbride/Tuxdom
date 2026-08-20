@@ -1,0 +1,47 @@
+<div>
+    <div class="tux-h1">Access</div>
+    <div class="tux-sub">
+        Who may sign in to which computers. A person with no rule granting them
+        access does not get it, and a "may not" rule always beats a "may".
+    </div>
+
+    <!--
+        The builder reads as the sentence it produces.  The product plan asks
+        for "Allow [Developers] to [Log in] to [Developer Workstations]", not a
+        form of unrelated fields, so the controls sit inline in that order.
+    -->
+    <div class="tux-card">
+        <div class="tux-h2">New rule</div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:15px;">
+            <drop-down id="r-subject" style="width: 230px;"></drop-down>
+            <drop-down id="r-permission" style="width: 175px;"></drop-down>
+            <drop-down id="r-target" style="width: 230px;"></drop-down>
+            <push-button id="r-add">Add rule</push-button>
+        </div>
+        <div class="tux-muted" style="margin-top:10px; font-size:14px;" id="r-preview">&nbsp;</div>
+    </div>
+
+    <div class="tux-card">
+        <div class="tux-h2">Rules</div>
+        <div class="tux-muted" style="font-size:13px; margin-bottom:10px;">
+            Rules are listed with what they currently affect. Turning a rule off
+            leaves it written down but stops it applying.
+        </div>
+        <div id="r-list"></div>
+    </div>
+
+    <div class="tux-card">
+        <div class="tux-h2">Check someone's access</div>
+        <div class="tux-muted" style="font-size:13px; margin-bottom:10px;">
+            Answers why, not just whether &mdash; including when the answer is
+            "no rule grants this", which is the easiest outcome to misread.
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <drop-down id="x-user" style="width: 220px;"></drop-down>
+            <span class="tux-muted">on</span>
+            <drop-down id="x-computer" style="width: 220px;"></drop-down>
+            <push-button id="x-check">Check</push-button>
+        </div>
+        <div id="x-result" style="margin-top:12px; font-size:14px;"></div>
+    </div>
+</div>

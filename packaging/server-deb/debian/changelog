@@ -1,0 +1,7 @@
+tuxdom-server (0.1.0-1) unstable; urgency=medium
+
+  * Initial Debian package.
+  * PostgreSQL is bootstrapped through postgresql-common (pg_createcluster)
+    rather than Fedora's postgresql-setup; setup detects which is present.
+
+ -- tuxdom <noreply@example.com>  Thu, 13 Aug 2026 00:00:00 +0000

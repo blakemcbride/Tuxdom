@@ -1,0 +1,351 @@
+#!/usr/bin/env bash
+#
+# The only thing on this server that runs Kerberos administration as root.
+#
+# The web application runs as the unprivileged "tuxdom" user and cannot
+# create a KDC database, write /var/kerberos, or start a service.  Rather than
+# run the application as root -- which would put every web request one bug away
+# from the whole machine -- it calls this, through one sudoers rule that permits
+# exactly this path and nothing else.
+#
+# EVERY DESIGN DECISION HERE IS ABOUT ONE THING: this is a root program whose
+# input comes from a web service.
+#
+#   * Secrets are read from stdin, NEVER from the command line.  Anything in
+#     argv is visible in `ps` to every user on the machine, and a password
+#     handed to kadmin as an argument would be readable by the very people it
+#     protects.
+#
+#   * Principal and realm names are validated against a strict pattern before
+#     they are used, and are then passed as separate arguments.  There is no
+#     shell interpolation of caller-supplied text anywhere below.
+#
+#   * Passwords are given to kadmin.local by answering its PROMPT, not by
+#     putting them in its command string.  kadmin's own parser splits on
+#     whitespace and honours quotes, so a password containing a quote or a
+#     space handed to "addprinc -pw" would either fail or -- worse -- set
+#     something other than what was asked for.  Answering the prompt has no
+#     parser in the way.
+#
+#   * Every subcommand is enumerated.  An unrecognised one exits non-zero
+#     rather than falling through to anything.
+#
+# Usage:  tuxdom-kerberos <subcommand> [args...]        secrets on stdin
+#
+set -euo pipefail
+
+KDC_DIR=/var/kerberos/krb5kdc
+KRB5_CONF=/etc/krb5.conf
+STASH_NOTE=/var/lib/tuxdom-server/kerberos-master-key-location.txt
+
+die() { echo "$1" >&2; exit 1; }
+
+#  A realm is upper-case DNS-ish; a principal is name[/instance][@REALM].
+#  Deliberately narrow: everything this server creates fits, and anything that
+#  does not fit is refused rather than escaped and hoped for.
+valid_realm() {
+    [[ "$1" =~ ^[A-Z0-9][A-Z0-9.-]{1,253}$ ]]
+}
+valid_principal() {
+    [[ "$1" =~ ^[a-zA-Z0-9._-]+(/[a-zA-Z0-9._-]+)?(@[A-Z0-9][A-Z0-9.-]+)?$ ]]
+}
+valid_host() {
+    [[ "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,253}$ ]]
+}
+
+#  Run one kadmin.local command, with any secret answered at its prompt.
+#  $1 is the command; remaining stdin (if any) is fed to kadmin.
+kadmin_cmd() {
+    kadmin.local -q "$1"
+}
+
+#  Two ways in.
+#
+#  With arguments, this runs as an ordinary command -- which is how it is
+#  tested and how an administrator can drive it by hand in an emergency.
+#
+#  With none, it reads one request line from standard input.  That is the
+#  socket-activated mode: systemd owns the privilege boundary, the web
+#  application only ever writes to a unix socket it has no ability to escalate
+#  through, and this program never appears in that application's process tree.
+#
+#  Why not sudo: the server unit sets NoNewPrivileges=yes, which forbids setuid
+#  entirely -- correctly.  Weakening that to allow one helper would trade a
+#  fleet-wide protection for a convenience.
+if [ $# -eq 0 ]; then
+    IFS= read -r request || die "No request."
+    #  Split on spaces only.  Every argument this accepts is validated below
+    #  against a strict pattern, so a request carrying anything else is refused
+    #  rather than quoted and hoped for.
+    read -r -a parts <<< "$request"
+    set -- "${parts[@]}"
+fi
+
+sub="${1:-}"
+shift || true
+
+case "$sub" in
+
+    #  Is there a realm here already, and is it running?
+    status)
+        if [ -f "$KDC_DIR/principal" ]; then
+            echo "database=present"
+        else
+            echo "database=absent"
+        fi
+        #  is-active PRINTS the state and also exits non-zero when inactive, so
+        #  a "|| echo inactive" fallback prints it twice.  Take the output and
+        #  ignore the exit status.
+        echo "kdc=$(systemctl is-active krb5kdc 2>/dev/null | head -1)"
+        echo "kadmin=$(systemctl is-active kadmin 2>/dev/null | head -1)"
+        if [ -f "$KRB5_CONF" ]; then
+            echo "realm=$(sed -n 's/^ *default_realm *= *//p' "$KRB5_CONF" | head -1)"
+        fi
+        ;;
+
+    #  Create the realm.  Idempotent: an existing database is left alone, so a
+    #  second call cannot destroy an organization's Kerberos database -- which
+    #  is the single most destructive thing this file could be made to do.
+    create-realm)
+        realm="${1:-}"; kdchost="${2:-}"
+        valid_realm "$realm"    || die "That is not a valid realm name."
+        valid_host  "$kdchost"  || die "That is not a valid host name."
+
+        if [ -f "$KDC_DIR/principal" ]; then
+            echo "already-present"
+            exit 0
+        fi
+
+        install -d -m 700 "$KDC_DIR"
+
+        cat > "$KRB5_CONF" <<EOF
+#  Written by tuxdom.  Local changes will be replaced.
+[libdefaults]
+    default_realm = $realm
+    dns_lookup_realm = false
+    dns_lookup_kdc = false
+    #  Renewable by default, so a ticket obtained at login can be kept alive
+    #  for the working week without the person signing in again.  Without this
+    #  a session outliving ten hours loses its Kerberos credentials mid-work,
+    #  which is the complaint everybody has about Kerberos.
+    ticket_lifetime = 10h
+    renew_lifetime = 7d
+    forwardable = true
+    rdns = false
+
+[realms]
+    $realm = {
+        kdc = $kdchost
+        admin_server = $kdchost
+    }
+
+[domain_realm]
+    .$(echo "$realm" | tr 'A-Z' 'a-z') = $realm
+    $(echo "$realm" | tr 'A-Z' 'a-z') = $realm
+EOF
+        chmod 644 "$KRB5_CONF"
+
+        cat > "$KDC_DIR/kdc.conf" <<EOF
+#  Written by tuxdom.  Local changes will be replaced.
+[kdcdefaults]
+    kdc_ports = 88
+    kdc_tcp_ports = 88
+
+[realms]
+    $realm = {
+        acl_file = $KDC_DIR/kadm5.acl
+        max_life = 10h 0m 0s
+        max_renewable_life = 7d 0h 0m 0s
+        #  Modern enctypes only.  The weak ones are refused rather than merely
+        #  deprioritised: an enctype that is available is an enctype that can
+        #  be negotiated down to.
+        supported_enctypes = aes256-cts-hmac-sha384-192:normal aes128-cts-hmac-sha256-128:normal aes256-cts-hmac-sha1-96:normal
+        default_principal_flags = +preauth
+    }
+EOF
+        chmod 600 "$KDC_DIR/kdc.conf"
+
+        printf '*/admin@%s\t*\n' "$realm" > "$KDC_DIR/kadm5.acl"
+        chmod 600 "$KDC_DIR/kadm5.acl"
+
+        #  -s writes a stash file so the KDC can start unattended.  That file IS
+        #  the realm: with it, the database is readable; without it, nothing is
+        #  recoverable.  The master password is random and deliberately never
+        #  returned to the caller -- there is nowhere for a web application to
+        #  put it that is safer than where it already is.
+        master=$(head -c 32 /dev/urandom | base64 | tr -d '\n=' | head -c 40)
+        printf '%s\n%s\n' "$master" "$master" | kdb5_util create -r "$realm" -s >/dev/null
+        unset master
+
+        install -d -m 700 "$(dirname "$STASH_NOTE")"
+        cat > "$STASH_NOTE" <<EOF
+This server holds a Kerberos realm: $realm
+
+The master key stash is $KDC_DIR/.k5.$realm and the database is
+$KDC_DIR/principal*.  BACK BOTH UP, and protect them as you would the
+password database itself.
+
+If the stash file is lost, every Kerberos credential in the organization is
+unrecoverable and the realm must be rebuilt from scratch: every machine
+re-enrolled, and every user's principal recreated.
+EOF
+        chmod 600 "$STASH_NOTE"
+
+        systemctl enable --now krb5kdc >/dev/null 2>&1 || die "The KDC would not start."
+        systemctl enable --now kadmin  >/dev/null 2>&1 || true
+
+        if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+            firewall-cmd --permanent --add-service=kerberos >/dev/null 2>&1 || true
+            firewall-cmd --reload >/dev/null 2>&1 || true
+        fi
+        echo "created"
+        ;;
+
+    #  Create or update a person's principal.  The password arrives on stdin.
+    set-user)
+        princ="${1:-}"
+        valid_principal "$princ" || die "That is not a valid principal name."
+        IFS= read -r pw || true
+        [ -n "$pw" ] || die "No password was supplied."
+
+        if kadmin.local -q "getprinc $princ" 2>/dev/null | grep -q "^Principal:"; then
+            printf '%s\n%s\n' "$pw" "$pw" | kadmin_cmd "cpw $princ" >/dev/null
+            echo "updated"
+        else
+            #  +requires_preauth: without pre-authentication anybody can ask the
+            #  KDC for material encrypted in a user's key and grind it offline.
+            printf '%s\n%s\n' "$pw" "$pw" | kadmin_cmd "addprinc +requires_preauth $princ" >/dev/null
+            echo "created"
+        fi
+        unset pw
+        ;;
+
+    #  Stop a principal working, without destroying it.
+    #
+    #  This is what disabling a person must do.  Deleting the principal would
+    #  lose the association and make re-enabling them a different account;
+    #  -allow_tix refuses new tickets while keeping everything else intact.
+    #
+    #  Existing tickets keep working until they expire, which is inherent to
+    #  Kerberos and worth knowing: disabling somebody is effective within the
+    #  ticket lifetime, not instantly.
+    lock-principal)
+        princ="${1:-}"
+        valid_principal "$princ" || die "That is not a valid principal name."
+        kadmin_cmd "modprinc -allow_tix $princ" >/dev/null 2>&1 || true
+        echo "locked"
+        ;;
+
+    unlock-principal)
+        princ="${1:-}"
+        valid_principal "$princ" || die "That is not a valid principal name."
+        kadmin_cmd "modprinc +allow_tix $princ" >/dev/null 2>&1 || true
+        echo "unlocked"
+        ;;
+
+    #  Every principal in the realm, for finding ones with no account behind
+    #  them.  Service and internal principals are filtered by the caller, not
+    #  here, so this stays a plain question with a plain answer.
+    list-principals)
+        kadmin.local -q listprincs 2>/dev/null | grep -vE "^Authenticating|^$" || true
+        ;;
+
+    delete-principal)
+        princ="${1:-}"
+        valid_principal "$princ" || die "That is not a valid principal name."
+        kadmin_cmd "delprinc -force $princ" >/dev/null 2>&1 || true
+        echo "deleted"
+        ;;
+
+    #  A machine's keytab: host/ and nfs/ for that computer, with random keys.
+    #  Printed base64 on stdout because it travels to the machine over the
+    #  agent's authenticated channel, never over a filesystem anybody shares.
+    make-keytab)
+        host="${1:-}"; realm="${2:-}"
+        valid_host  "$host"  || die "That is not a valid host name."
+        valid_realm "$realm" || die "That is not a valid realm name."
+
+        tmp=$(mktemp /tmp/sd-keytab.XXXXXX)
+        trap 'rm -f "$tmp"' EXIT
+        rm -f "$tmp"
+
+        for svc in host nfs; do
+            p="$svc/$host@$realm"
+            if ! kadmin.local -q "getprinc $p" 2>/dev/null | grep -q "^Principal:"; then
+                kadmin_cmd "addprinc -randkey $p" >/dev/null
+            fi
+            #  ktadd rotates the key, which invalidates any keytab handed out
+            #  before.  That is correct -- a machine re-enrolling should not be
+            #  able to keep using the credential it had -- but it means this is
+            #  never called speculatively.
+            kadmin_cmd "ktadd -k $tmp $p" >/dev/null
+        done
+
+        base64 -w0 < "$tmp"
+        echo
+        ;;
+
+    #  ------------------------------------------------------------------
+    #  Backup and restore.
+    #
+    #  These live here because this is already the server's one privileged
+    #  entry point, reached through a socket systemd owns.  The file is named
+    #  for its first use; a second use does not justify a second socket, a
+    #  second unit, and a second thing to keep in step.  (A rename to something
+    #  like sd-privileged would be tidier and is deliberately not done now:
+    #  renaming a unit is deployment churn for a comment's worth of clarity.)
+
+    backup)
+        #  Runs the same command an administrator would run at a terminal, so
+        #  there is exactly one implementation of what a backup contains.
+        /usr/bin/tuxdom-server backup --keep 14 2>&1 | tail -5
+        ;;
+
+    list-backups)
+        #  name<TAB>bytes<TAB>epoch, newest first.  Formatting is the caller's
+        #  problem; this reports facts.
+        for f in $(ls -1t /var/backups/tuxdom/*.backup 2>/dev/null); do
+            printf '%s\t%s\t%s\n' "$(basename "$f")" "$(stat -c %s "$f")" "$(stat -c %Y "$f")"
+        done
+        ;;
+
+    verify-backup)
+        name="${1:-}"
+        #  A bare file name, never a path: the caller names one of OUR backups
+        #  and cannot reach anything else on the disk.
+        [[ "$name" =~ ^[0-9A-Za-z._-]+\.backup$ ]] || die "That is not a backup name."
+        f="/var/backups/tuxdom/$name"
+        [ -f "$f" ] || die "There is no such backup."
+        #  The manifest says what is in it.  Reading it is how an administrator
+        #  learns a backup is missing the signing key BEFORE restoring it and
+        #  discovering every computer is stranded.
+        #  manifest.txt, which is what cmd_backup writes.  Guessing at the name
+        #  meant this reported "the helper refused the request" for every valid
+        #  backup -- a message about the mechanism, saying nothing about the
+        #  actual problem.
+        tar -xOf "$f" ./manifest.txt 2>/dev/null \
+            || die "That file does not look like a tuxdom backup."
+        ;;
+
+    restore)
+        name="${1:-}"
+        [[ "$name" =~ ^[0-9A-Za-z._-]+\.backup$ ]] || die "That is not a backup name."
+        f="/var/backups/tuxdom/$name"
+        [ -f "$f" ] || die "There is no such backup."
+        #  TUX_ASSUME_YES is the CLI's own escape hatch for exactly this.
+        #
+        #  The first version parsed application.ini to answer the prompt itself,
+        #  which failed on the packaged server and reported "the helper refused
+        #  the request" -- a message about the mechanism that said nothing about
+        #  the cause.  Re-implementing a program's configuration lookup in order
+        #  to talk to it is a bad trade every time.
+        #
+        #  The confirmation is not skipped, it has moved: the console required
+        #  the archive's name to be typed before it would call this.
+        TUX_ASSUME_YES=yes /usr/bin/tuxdom-server restore "$f" 2>&1 | tail -8
+        ;;
+
+    *)
+        die "Unknown subcommand."
+        ;;
+esac

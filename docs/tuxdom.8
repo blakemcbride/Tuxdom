@@ -1,0 +1,118 @@
+.TH TUXDOM 8 "August 2026" "tuxdom 0.1.0" "System Administration"
+.SH NAME
+tuxdom \- join a computer to a central identity organization
+.SH SYNOPSIS
+.B tuxdom join
+.I server
+.br
+.B tuxdom leave
+.br
+.B tuxdom status
+.br
+.B tuxdom logs
+.RB [ --since
+.IR when ]
+.RB [ --user
+.IR name ]
+.RB [ --errors ]
+.SH DESCRIPTION
+.B tuxdom
+connects this computer to a central server that holds the organization's users,
+groups, and access rules. Once joined, people defined on that server can sign in
+here, and disabling someone centrally stops them signing in everywhere.
+.PP
+Installing the package does not change how this computer authenticates. Only
+.B join
+does that, and only
+.B leave
+undoes it.
+.SH COMMANDS
+.TP
+.BI join " server"
+Join this computer to the organization. Prompts for an enrollment code, which an
+administrator generates in the web console. Configures the login system, starts
+the agent, and reports success.
+.IP
+Refuses to run unless a local administrator account exists \(em a member of
+.B wheel
+with a real shell. That account is this computer's recovery path if the central
+server is ever unreachable and the agent fails.
+.IP
+Any failure is rolled back before the command returns. A half-configured
+computer is the failure mode that leaves a machine impossible to log in to.
+.TP
+.B leave
+Leave the organization. Stops the agent, restores the login configuration that
+was in place before joining, removes the cached policy and credentials, and
+notifies the server. Local accounts are unaffected. Works even when the server
+is unreachable, so a decommissioned computer can always detach.
+.TP
+.B status
+Report the server, machine identity, agent state, policy version, and whether
+this computer holds cached credentials for offline login.
+.TP
+.B logs
+Recent central-login activity on this computer: what the agent and the PAM
+module have recorded, in time order.
+.IP
+.B --since \fIwhen\fR
+accepts a short form such as
+.BR 1h ,
+.BR 30m ,
+.B 2d
+as well as anything
+.BR journalctl (1)
+understands.
+.B --user \fIname\fR
+narrows it to one person, which is usually the question being asked.
+.B --errors
+shows warnings and worse only.
+.IP
+This is the first thing to run on a computer where someone cannot log in. Where
+there is no systemd journal it reads the system authentication log instead, and
+says so if a time filter cannot be honoured.
+.SH FILES
+.TP
+.I /etc/tuxdom/agent.conf
+Server URL, machine identity, and the server's policy signing key. Written by
+.BR join ;
+not intended to be edited by hand.
+.TP
+.I /var/lib/tuxdom/machine.key
+This computer's Ed25519 private key. Mode 0600. Losing it means re-joining.
+.TP
+.I /var/lib/tuxdom/policy.json
+The signed policy snapshot: the users and groups authorized here. Verified
+against the server's signing key before use.
+.TP
+.I /var/lib/tuxdom/cache.db
+Offline credential cache. Mode 0600, Argon2id verifiers, never plaintext.
+.TP
+.I /etc/sudoers.d/50-tuxdom
+Static. Grants sudo to the group
+.BR tuxdom-sudo ,
+whose membership arrives with policy. Nothing here is rewritten when sudo rights
+change.
+.SH RECOVERY
+If this computer cannot be logged in to after joining, boot to
+.B rescue.target
+and run:
+.PP
+.RS
+.B authselect select local --force
+.RE
+.PP
+then reboot. Local accounts will work again.
+.SH SECURITY NOTES
+The offline credential cache is protected by file permissions, not encryption
+at rest. It resists a non-root local user; it does not resist someone who
+removes the disk. Use full-disk encryption on laptops.
+.PP
+A user disabled centrally can continue to log in offline on a computer that
+never reconnects, until the cached credential expires. See
+.B offlineCacheDays
+in the server's settings.
+.SH SEE ALSO
+.BR authselect (8),
+.BR nsswitch.conf (5),
+.BR pam.conf (5)

@@ -1,0 +1,34 @@
+# AppArmor: let PAM's password helper reach the tuxdom agent.
+#
+# Installed as /etc/apparmor.d/local/unix-chkpwd, which Ubuntu's shipped
+# unix-chkpwd profile ends by including.  Editing the distribution's own profile
+# would be overwritten on upgrade; this is the supported extension point.
+#
+# WHY THIS IS NEEDED
+#
+# unix_chkpwd is the setuid helper pam_unix uses to check a password against
+# /etc/shadow.  Before it can do that it resolves the account, which loads every
+# NSS module -- including ours, which connects to /run/tuxdom/nss.sock.
+#
+# Ubuntu confines unix_chkpwd; Debian ships the same profile unenforced.  Under
+# the Ubuntu profile that connect is denied, our NSS module returns UNAVAIL, and
+# the account cannot be resolved -- so *every* authentication path fails at once:
+# ssh, su, sudo, cron, and logind.  Nothing in the logs mentions tuxdom;
+# the visible symptom is "Authentication failure" for a user who plainly exists,
+# which is a long way from the cause.
+#
+# This is the direct counterpart of client/selinux/tuxdom.te.  Both say
+# the same thing to two different mandatory access control systems: the confined
+# programs that perform logins are allowed to talk to the agent's read-only
+# identity socket, and nothing else changes.
+#
+# Only the identity socket is granted.  pam.sock -- which carries passwords and
+# access decisions -- is 0600 root and is deliberately not mentioned here.
+
+# Both path forms are required.  The distribution profile is declared with
+# flags=(attach_disconnected.path=/att/unix-chkpwd/), so a socket that AppArmor
+# considers detached from the profile's view of the filesystem is matched under
+# that prefix instead -- which is how the denial actually appears in the audit
+# log.  The shipped profile does the same for /run/authd.sock.
+/run/tuxdom/nss.sock rw,
+/att/unix-chkpwd/run/tuxdom/nss.sock rw,

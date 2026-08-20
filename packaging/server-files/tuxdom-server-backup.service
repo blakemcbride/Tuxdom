@@ -1,0 +1,35 @@
+[Unit]
+Description=Tuxdom scheduled backup
+Documentation=man:tuxdom-server(8)
+# Not Requires=: a backup attempt that fails because the database is down should
+# report that, in the journal, where it can be noticed -- rather than being
+# skipped silently, which looks identical to a backup that succeeded.
+After=tuxdom-server.service postgresql.service
+
+[Service]
+Type=oneshot
+# Runs as root, deliberately.  A backup has to read the policy signing key
+# (0600 root) and write /var/backups/tuxdom (0700 root), and the server
+# account can do neither -- which is the point of it being a separate account.
+User=root
+ExecStart=/usr/bin/tuxdom-server backup --keep 14
+Nice=10
+IOSchedulingClass=idle
+
+# It reads the whole database and both secrets, so it gets no more of the system
+# than it needs.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# The '-' means a missing path is not fatal.  The package creates this
+# directory, but an operator who deletes it should get a backup failure they
+# can read, not a unit that will not start.
+#  The KDC database is dumped by this job, and kdb5_util needs to read
+#  /var/kerberos/krb5kdc including the master key stash.  Read-only would be
+#  preferable, but the dump writes a lock file in that directory.
+ReadWritePaths=-/var/backups/tuxdom /var/lib/tuxdom-server -/var/kerberos/krb5kdc
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes

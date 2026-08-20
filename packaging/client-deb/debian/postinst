@@ -1,0 +1,64 @@
+#!/bin/sh
+#
+# Reload the AppArmor profile the package extends.
+#
+# Ubuntu confines unix_chkpwd, the helper pam_unix uses to check passwords, and
+# that helper has to reach the agent's identity socket to resolve a central
+# account.  Without the reload the override sits on disk unapplied until
+# something else reloads AppArmor, and every central login fails in the
+# meantime with "Authentication failure" for a user who plainly exists.
+set -e
+
+case "$1" in
+    configure)
+    #  Kerberos's include directory.  Fedora ships it in krb5-libs; Debian does
+    #  not create it until something needs it, and the agent's unit lists it in
+    #  ReadWritePaths -- so its absence used to take the whole sandbox
+    #  read-only rather than just skipping this one path.
+    mkdir -p /etc/krb5.conf.d
+
+        if [ -x /sbin/apparmor_parser ] || [ -x /usr/sbin/apparmor_parser ]; then
+            if [ -f /etc/apparmor.d/unix-chkpwd ]; then
+                apparmor_parser -r -T -W /etc/apparmor.d/unix-chkpwd >/dev/null 2>&1 || true
+            fi
+        fi
+        ;;
+esac
+
+#DEBHELPER#
+
+
+
+# Restart the ssh server so it picks up the AuthorizedKeysCommand drop-in.
+# A reload is not enough: sshd goes on refusing central keys with no message,
+# while "sshd -T" prints the new setting -- configuration that looks applied
+# and behaviour that has not changed.  Debian calls the unit "ssh".
+for unit in ssh sshd; do
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$unit" 2>/dev/null; then
+        systemctl restart "$unit" >/dev/null 2>&1 || true
+    fi
+done
+
+# Put the agent back if it was running before this upgrade.
+#
+# debian/rules deliberately passes --no-enable --no-start, and that is right for
+# a FRESH install: installing a package must never change how a computer
+# authenticates.  Only "join" does that, and join starts the unit itself.
+#
+# But the same flag means an upgrade never starts it either -- and the upgrade
+# path stops it first.  So a machine that was happily serving central logins
+# stopped serving them the moment the agent was upgraded, and stayed stopped
+# until somebody rebooted it.  The agent's own self-upgrade hit this every time:
+# it would install the new version and never come back.
+#
+# The condition is "is the unit enabled", not "is it running".  Enabled means
+# this computer has joined, so an unjoined machine is still left alone exactly
+# as before; a joined one gets its agent back.
+if [ "$1" = "configure" ] && [ -n "$2" ]; then
+    if command -v systemctl >/dev/null 2>&1 \
+       && systemctl is-enabled --quiet tuxdom-agent 2>/dev/null; then
+        systemctl start tuxdom-agent >/dev/null 2>&1 || true
+    fi
+fi
+
+exit 0

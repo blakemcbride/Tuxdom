@@ -1,0 +1,79 @@
+<div>
+    <div class="tux-h1">Settings</div>
+    <div class="tux-sub">
+        How this server behaves, and where the rest of its configuration lives.
+    </div>
+
+    <div class="tux-card">
+        <div class="tux-h2">Organization</div>
+
+        <div class="tux-form-row">
+            <label>Organization name</label>
+            <text-input id="s-org" style="width: 320px;"></text-input>
+            <push-button id="s-org-save">Save</push-button>
+            <span id="s-org-msg" class="tux-muted"></span>
+        </div>
+        <div class="tux-sub">Shown in the console and to computers as they join.</div>
+
+        <div class="tux-form-row">
+            <label>Offline login window (days)</label>
+            <text-input id="s-offline" style="width: 120px;"></text-input>
+            <push-button id="s-offline-save">Save</push-button>
+            <span id="s-offline-msg" class="tux-muted"></span>
+        </div>
+        <div class="tux-sub">
+            How long a laptop away from the network may keep letting a central user in.
+            Shorter is safer and strands travellers sooner; that is the trade-off, and
+            there is no setting that avoids it.
+        </div>
+
+        <div class="tux-form-row">
+            <label>Require a second factor</label>
+            <drop-down id="s-mfa" style="width: 320px;"></drop-down>
+            <push-button id="s-mfa-save">Save</push-button>
+            <span id="s-mfa-msg" class="tux-muted"></span>
+        </div>
+        <div class="tux-sub">
+            Anyone who has enrolled an authenticator is always asked, whatever this says.
+            This governs the console only: a computer that cannot reach this server could
+            not check a code, so requiring one here never stops anyone logging in to the
+            machine in front of them. If you require it before anyone has enrolled, the
+            next sign-in asks you to enrol rather than turning you away.
+        </div>
+
+        <div class="tux-form-row">
+            <label>Call a computer stale after (days)</label>
+            <text-input id="s-stale" style="width: 120px;"></text-input>
+            <push-button id="s-stale-save">Save</push-button>
+            <span id="s-stale-msg" class="tux-muted"></span>
+        </div>
+        <div class="tux-sub">Only affects what the dashboard draws attention to.</div>
+    </div>
+
+    <div class="tux-card">
+        <div class="tux-h2">Backups</div>
+        <div id="s-backup" class="tux-muted">Checking...</div>
+    </div>
+
+    <div class="tux-card">
+        <div class="tux-h2">Fixed for this installation</div>
+        <div class="tux-sub">
+            Decided when the server was installed. Changing them would give every
+            existing person a different uid on every computer, so they cannot be changed.
+        </div>
+        <div id="s-readonly"></div>
+    </div>
+
+    <div class="tux-card">
+        <div class="tux-h2">Configuration file</div>
+        <div class="tux-sub" id="s-configfile"></div>
+        <div class="tux-sub">
+            These are read from that file when the server starts. They are not editable
+            here on purpose: the file also holds the database password and the path to
+            the policy signing key, and this server can read it but not write it &mdash; so a
+            console able to rewrite its own credentials would be a much larger thing to
+            defend than one that cannot. Edit the file and restart the service.
+        </div>
+        <div id="s-filebacked"></div>
+    </div>
+</div>

@@ -1,0 +1,13 @@
+# tuxdom -- central sudo rights.
+#
+# This file is STATIC.  It is installed once by the package and is never
+# rewritten when policy changes.  Granting a user sudo centrally adds them to
+# the tuxdom-sudo group in the policy snapshot the agent receives; the
+# group's membership is served through NSS, so nothing on this computer has to
+# be edited.
+#
+# That also makes the failure mode safe: if the agent is not running, the group
+# resolves empty and no central user gets sudo.  Local wheel members are
+# unaffected, which is what keeps the emergency administrator working.
+
+%tuxdom-sudo ALL=(ALL:ALL) ALL

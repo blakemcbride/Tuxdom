@@ -1,0 +1,305 @@
+\documentclass[11pt,a4paper]{report}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{parskip}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyvrb}
+\usepackage{longtable}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{nosep,leftmargin=1.5em}
+\titleformat{\chapter}[hang]{\Large\bfseries}{\thechapter.}{0.6em}{}
+\titlespacing*{\chapter}{0pt}{0pt}{1.5em}
+
+%  Declared, not wrapped: a verbatim environment built with \newenvironment
+%  makes LaTeX scan past the end of the block looking for a line that never
+%  comes.
+\DefineVerbatimEnvironment{screen}{Verbatim}%
+  {frame=single,framesep=6pt,fontsize=\small,samepage=true}
+
+\title{\textbf{tuxdom}\\[0.4em]\Large User's Guide}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\vfill
+\noindent
+This guide is for everybody who uses the computers in this organization. It
+explains signing in, keeping your account secure, reaching shared folders, and
+what to do when something does not work.
+
+\noindent
+You do not need to understand anything in it to use your computer normally.
+Read the part you need and ignore the rest.
+\vfill
+
+\tableofcontents
+
+% =====================================================================
+\chapter{One account, everywhere}
+
+You have one account and one password. They work on every computer in the
+organization, on the web applications your organization runs, and on the portal
+where you manage your own details.
+
+That has two consequences worth knowing:
+
+\begin{itemize}
+  \item \textbf{Changing your password changes it everywhere.} The new one
+        applies the next time you unlock your screen or log in to any computer
+        --- not just to the website where you changed it.
+  \item \textbf{Your files belong to you on every machine.} You are the same
+        person to every computer here, so a file you own on one is a file you
+        own on another.
+\end{itemize}
+
+\section{Working away from the network}
+
+Your laptop keeps working when it is off the organization's network --- at
+home, on a train, or anywhere without a connection. You log in exactly as
+usual, with the same password.
+
+Two things are worth knowing before you rely on it:
+
+\begin{itemize}
+  \item \textbf{Log in at least once while connected.} Your computer can only
+        let you in offline if you have signed in on it while it could reach
+        the organization. A brand-new computer, or one you have never used,
+        cannot let you in until it has been connected once.
+  \item \textbf{Connect every couple of weeks.} After about a fortnight with no
+        connection, your computer stops accepting offline sign-ins and asks to
+        reach the organization again. Bringing it back on the network --- an
+        office visit or a VPN --- is all that is needed.
+\end{itemize}
+
+If you have been away for a long time and cannot log in, this is the usual
+reason, and connecting to the network fixes it.
+
+\section{Your portal}
+
+Everything in this guide happens in one place: sign in at your organization's
+tuxdom address with your usual name and password. You will see:
+
+\begin{longtable}{@{}p{0.28\textwidth}p{0.66\textwidth}@{}}
+\textbf{Your account} & Who you are, your groups, when you last logged in to a
+computer, and where to change your password. \\[0.4em]
+\textbf{Sign-in security} & Your second factor, where you are signed in, and
+your recent sign-ins. \\[0.4em]
+\textbf{SSH keys} & Keys you register for reaching servers. \\[0.4em]
+\textbf{Shared folders} & Folders shared with you, and where to find them. \\[0.4em]
+\textbf{Applications} & The web applications you can open. \\
+\end{longtable}
+
+% =====================================================================
+\chapter{Your password}
+
+\section{Changing it}
+
+\textbf{Your account} $\rightarrow$ \textbf{Change your password}. You will need
+your current one.
+
+Remember that this is the password for your computers too. If you change it at
+your desk and then walk to another machine, use the new one there.
+
+\section{If you have forgotten it}
+
+Nobody can tell you your password --- it is stored in a form that cannot be
+turned back into the original, which is what stops anybody, including your
+administrator, from reading it. Ask your administrator to set a new one.
+
+\section{A note on where you type it}
+
+Your password is only ever typed into your organization's own sign-in page or
+into your own computer's screen. No application you sign in to through this
+system ever sees it: they are told who you are without being told your
+password.
+
+If a page asks for your password and you did not arrive there from your own
+sign-in page, stop and ask.
+
+% =====================================================================
+\chapter{A second factor}
+
+A second factor means that knowing your password is not enough --- somebody
+would also need the phone in your pocket. Your organization may require one, or
+may leave it to you. Setting one up is a good idea either way.
+
+\section{Setting up an authenticator}
+
+\begin{enumerate}
+  \item \textbf{Sign-in security} $\rightarrow$ \textbf{Set up an authenticator
+        app}.
+  \item Add the key shown to your authenticator application.
+  \item Type the six-digit code it shows, to prove it worked.
+\end{enumerate}
+
+From then on, signing in asks for a code as well as your password.
+
+\section{Recovery codes --- do not skip this}
+
+When you finish setting up an authenticator you are shown a list of recovery
+codes. \textbf{They are shown once and never again.}
+
+Each one signs you in exactly once, and they exist for the day you lose your
+phone. Save them somewhere you can reach \emph{without} your phone --- printed
+and in your wallet, or in a password manager on another device. Storing them
+only on the phone they are meant to replace defeats the point.
+
+If you run out, or lose them, ask your administrator to issue new ones.
+
+% =====================================================================
+\chapter{Passkeys}
+
+A passkey signs you in with your fingerprint, your face, your screen lock, or a
+small security key --- with no password to remember or type.
+
+\section{Why they are worth using}
+
+\begin{itemize}
+  \item \textbf{Nothing to steal.} The secret never leaves your device. Even if
+        this organization's server were copied, nobody could use it to sign in
+        as you.
+  \item \textbf{They cannot be phished.} A passkey only works on the real site.
+        A convincing fake will not be offered it, and cannot ask for it.
+\end{itemize}
+
+\section{Adding one}
+
+\textbf{Sign-in security} $\rightarrow$ \textbf{Add a passkey}, then follow what
+your device asks --- usually a touch, a glance, or your screen-lock code.
+
+Add one on each device you regularly use. They are independent: losing your
+laptop does not affect the passkey on your phone.
+
+\section{Removing one}
+
+Remove a passkey for a device you no longer have. If it was your only way in,
+add another one first, or ask your administrator.
+
+% =====================================================================
+\chapter{Reaching servers with SSH}
+
+If your work involves connecting to servers, you register your own SSH key here
+once, and it works on every server you are allowed to reach.
+
+\section{Registering a key}
+
+If you do not already have a key, make one on your own computer:
+
+\begin{screen}
+ssh-keygen -t ed25519
+\end{screen}
+
+That produces two files. The one ending in \texttt{.pub} is the public half ---
+that is the one you register:
+
+\begin{screen}
+cat ~/.ssh/id_ed25519.pub
+\end{screen}
+
+Paste it into \textbf{SSH keys} $\rightarrow$ \textbf{Add a key}, and give it a
+name that tells you which device it is (``laptop'', ``desktop'').
+
+\textbf{Never paste the other file.} The one without \texttt{.pub} is your
+private key. It never leaves your computer, and nobody legitimate will ever ask
+for it.
+
+\section{What registering does, and does not, do}
+
+Registering a key grants nothing by itself. It means: \emph{when} you are
+allowed to reach a server, this is how you will do it. Which servers you may
+reach is decided by your administrator.
+
+If a key is registered and a server still refuses you, either you have not been
+granted access to that machine, or SSH is switched off for your account. The
+portal tells you if it is switched off.
+
+\section{Removing a key}
+
+Remove the key for a device you have lost or replaced. It stops working
+everywhere within a few minutes.
+
+% =====================================================================
+\chapter{Shared folders}
+
+\textbf{Shared folders} lists the folders shared with you, who offers each one,
+and the path where you will find it on each computer.
+
+\section{Using one}
+
+Open the path shown. There is nothing to mount or connect --- it is already
+there on the machines listed.
+
+\section{Read-only and read-write}
+
+Each folder is shared with you as read-only or read-and-write, decided by your
+administrator. If you can open a file but not save it, the folder is read-only
+for you; ask your administrator if you need to write to it.
+
+Permissions apply to \emph{you}, not to the computer you are sitting at. Using a
+colleague's machine does not give you their access, and it does not give them
+yours.
+
+% =====================================================================
+\chapter{Applications}
+
+\textbf{Applications} lists the web applications you can open. Click one and you
+are signed in --- no second password, and the application never learns yours.
+
+If your organization requires a second factor for applications, you will be
+asked for a code even though you are already signed in to the portal. That is
+deliberate: those applications are often reachable from outside the office.
+
+% =====================================================================
+\chapter{Signing out, and staying signed in}
+
+\section{Where you are signed in}
+
+\textbf{Sign-in security} lists your current sessions --- which browser, from
+what address, and when it was last used. If you see one you do not recognise,
+sign it out and change your password.
+
+\section{Your recent sign-ins}
+
+The same page lists your recent sign-ins. You are the only person who can tell
+whether a particular one was you, which is why the list exists.
+
+% =====================================================================
+\chapter{When something does not work}
+
+\begin{longtable}{@{}p{0.34\textwidth}p{0.60\textwidth}@{}}
+\textbf{My password stopped working everywhere} & You may have changed it
+recently --- use the new one. If not, ask your administrator; your account may
+have been disabled. \\[0.6em]
+\textbf{I have lost my phone} & Use a recovery code to sign in, then set up an
+authenticator on your new phone. If you have no codes left, ask your
+administrator. \\[0.6em]
+\textbf{My authenticator code is refused} & Check your phone's clock. Codes are
+based on the time, and a phone whose clock has drifted produces codes that look
+right and are not. \\[0.6em]
+\textbf{SSH refuses my key} & Confirm the key is listed in the portal, and that
+the portal is not telling you SSH is switched off for your account. Otherwise
+you have not been granted access to that server. \\[0.6em]
+\textbf{A shared folder is empty or missing} & The computer offering it may be
+switched off. If it stays that way, tell your administrator which folder and
+which machine. \\[0.6em]
+\textbf{I am asked for a code I did not expect} & Your organization may require
+a second factor for applications even when it does not for the portal. \\
+\end{longtable}
+
+\section{What to tell your administrator}
+
+When you report a problem, these three things save a great deal of time:
+
+\begin{itemize}
+  \item \textbf{Which computer} you were using, by name.
+  \item \textbf{What you were doing}, and what you expected instead.
+  \item \textbf{Roughly when} --- your sign-ins and the actions you took are
+        recorded, and the time narrows the search enormously.
+\end{itemize}
+
+\end{document}

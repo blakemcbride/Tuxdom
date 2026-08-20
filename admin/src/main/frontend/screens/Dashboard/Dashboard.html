@@ -1,0 +1,52 @@
+<div>
+    <div class="tux-h1">Dashboard</div>
+    <div class="tux-sub" id="db-sub">&nbsp;</div>
+
+    <!--
+        Exceptions first.  The product plan asks the dashboard to emphasize what
+        needs attention rather than produce a wall of statistics, so anything
+        actionable appears above the counts, in sentences.
+    -->
+    <div id="db-attention"></div>
+
+    <div class="tux-tiles">
+        <div class="tux-tile">
+            <div class="tux-tile-n" id="db-users">-</div>
+            <div class="tux-tile-l">Active users</div>
+        </div>
+        <div class="tux-tile">
+            <div class="tux-tile-n" id="db-groups">-</div>
+            <div class="tux-tile-l">Groups</div>
+        </div>
+        <div class="tux-tile">
+            <div class="tux-tile-n" id="db-computers">-</div>
+            <div class="tux-tile-l">Computers</div>
+        </div>
+        <div class="tux-tile">
+            <div class="tux-tile-n" id="db-online">-</div>
+            <div class="tux-tile-l">Online now</div>
+        </div>
+        <div class="tux-tile">
+            <div class="tux-tile-n" id="db-failed">-</div>
+            <div class="tux-tile-l">Failed logins (24h)</div>
+        </div>
+    </div>
+
+    <div class="tux-card">
+        <div class="tux-h2">Recent administrative changes</div>
+        <div id="db-recent" class="tux-muted">Loading...</div>
+    </div>
+
+    <div class="tux-card">
+        <div class="tux-h2">System</div>
+        <div class="tux-detail-row"><div class="tux-detail-k">Disabled users</div><div id="db-disabled">-</div></div>
+        <div class="tux-detail-row"><div class="tux-detail-k">Administrators</div><div id="db-admins">-</div></div>
+        <div class="tux-detail-row"><div class="tux-detail-k">Can use sudo somewhere</div><div id="db-sudoers">-</div></div>
+        <div class="tux-detail-row"><div class="tux-detail-k">Computers disabled</div><div id="db-cdisabled">-</div></div>
+        <div class="tux-detail-row"><div class="tux-detail-k">Holding cached credentials</div><div id="db-cached">-</div></div>
+        <div class="tux-detail-row"><div class="tux-detail-k">Policy version</div><div id="db-policy">-</div></div>
+        <div class="tux-detail-row"><div class="tux-detail-k">Schema version</div><div id="db-schema">-</div></div>
+        <div class="tux-detail-row"><div class="tux-detail-k">Agent versions</div><div id="db-agents">-</div></div>
+        <div class="tux-detail-row"><div class="tux-detail-k">Last backup</div><div id="db-backup">-</div></div>
+    </div>
+</div>

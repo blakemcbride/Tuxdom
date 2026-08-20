@@ -1,0 +1,33 @@
+Source: tuxdom-client
+Section: admin
+Priority: optional
+Maintainer: Tuxdom <noreply@example.com>
+Build-Depends: debhelper-compat (= 13),
+               libpam0g-dev,
+               libssl-dev,
+               libcurl4-openssl-dev,
+               libjansson-dev,
+               libargon2-dev,
+               pkg-config
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: tuxdom-client
+Architecture: any
+Depends: ${shlibs:Depends},
+         ${misc:Depends},
+         libpam-runtime,
+         libpam-modules,
+         sudo,
+         libpam-krb5,
+         krb5-user,
+         keyutils
+Recommends: nfs-common,
+            nfs-kernel-server
+Description: Domain services for Linux - client for managed computers
+ Lets a Linux computer authenticate and authorize users defined on a central
+ Tuxdom server, with an offline credential cache so laptops keep working
+ away from the network.
+ .
+ Installing this package does not change how the computer authenticates.  Run
+ "tuxdom join <server>" to do that, and "tuxdom leave" to undo it.

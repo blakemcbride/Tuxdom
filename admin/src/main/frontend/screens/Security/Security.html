@@ -1,0 +1,70 @@
+<div>
+    <div class="tux-h1">Your sign-in</div>
+    <div class="tux-sub">
+        A second factor means signing in to this console needs your password and a
+        six-digit code from your phone. It does not change how you log in to your
+        computer.
+    </div>
+
+    <div class="tux-card">
+        <div class="tux-h2">Authenticator</div>
+        <div id="sec-state" class="tux-muted">Checking...</div>
+
+        <!-- Not enrolled -->
+        <div id="sec-start" style="display: none;">
+            <push-button id="sec-begin">Set up an authenticator</push-button>
+        </div>
+
+        <!-- Enrolling -->
+        <div id="sec-enroll" style="display: none;">
+            <div class="tux-sub">
+                Open your authenticator application and add an account by hand, using
+                the key below. Then type the six digits it shows.
+            </div>
+
+            <div class="tux-form-row">
+                <label>Setup key</label>
+                <span id="sec-secret" style="font-family: monospace; letter-spacing: 1px;"></span>
+            </div>
+            <div class="tux-sub">
+                Any standard authenticator application will do. If yours accepts a link
+                instead of a typed key, this is the same thing:
+                <span id="sec-uri" style="font-family: monospace; word-break: break-all;"></span>
+            </div>
+
+            <div class="tux-form-row">
+                <label>Six-digit code</label>
+                <text-input id="sec-code" style="width: 140px;"></text-input>
+                <push-button id="sec-confirm">Confirm</push-button>
+                <span id="sec-enroll-msg" class="tux-muted"></span>
+            </div>
+            <div class="tux-sub">
+                Nothing changes about your account until this code is accepted, so an
+                abandoned setup cannot lock you out.
+            </div>
+        </div>
+
+        <!-- Enrolled -->
+        <div id="sec-manage" style="display: none;">
+            <div class="tux-form-row">
+                <push-button id="sec-newcodes">New recovery codes</push-button>
+                <push-button id="sec-disable">Turn off the authenticator</push-button>
+                <span id="sec-manage-msg" class="tux-muted"></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Shown once, immediately after enrolling or regenerating -->
+    <div class="tux-card" id="sec-codes-card" style="display: none;">
+        <div class="tux-h2">Recovery codes</div>
+        <div class="tux-sub">
+            <b>These are shown once and cannot be shown again.</b> Print them or put them
+            somewhere safe. Each one works a single time, and any of them will sign you in
+            if you lose your phone.
+        </div>
+        <div id="sec-codes" style="font-family: monospace; font-size: 1.1em; line-height: 1.8;"></div>
+        <div class="tux-form-row">
+            <push-button id="sec-codes-done">I have saved them</push-button>
+        </div>
+    </div>
+</div>

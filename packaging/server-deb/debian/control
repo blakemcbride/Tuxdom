@@ -1,0 +1,28 @@
+Source: tuxdom-server
+Section: admin
+Priority: optional
+Maintainer: Tuxdom <noreply@example.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Rules-Requires-Root: binary-targets
+
+Package: tuxdom-server
+Architecture: all
+Depends: ${misc:Depends},
+         default-jre-headless | openjdk-21-jre-headless,
+         postgresql-client,
+         openssl,
+         curl,
+         adduser
+Recommends: postgresql
+Description: Domain services for Linux - central server
+ The central server for Tuxdom: a web console for managing users,
+ groups, computers and access rules, and the machine-facing API that managed
+ computers authenticate against.
+ .
+ Installing this package does not configure anything. Run
+ "tuxdom-server setup" to create the database, generate this server's
+ keys, and start it.
+ .
+ Tomcat 11 is bundled: Kiss requires Servlet 6.1 (Jakarta EE 11), which no
+ Debian release packages yet.

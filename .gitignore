@@ -1,0 +1,221 @@
+admin/frontend.war
+admin/build.work
+admin/work
+admin/builder/builder/*.class
+admin/apache-tomcat-*
+admin/tomcat
+admin/libs/c3p0-*.jar
+admin/libs/groovy-*.jar
+admin/libs/javax.servlet-api-*.jar
+admin/libs/log4j-*.jar
+admin/libs/mchange-commons-java-*.jar
+admin/libs/mssql-*.jar
+admin/libs/mysql-*.jar
+admin/libs/ojdbc*.jar
+admin/libs/postgresql-*.jar
+admin/libs/slf4j-*.jar
+admin/libs/sqlite-jdbc-*.jar
+admin/libs/fontbox-*.jar
+admin/libs/pdfbox-*.jar
+admin/libs/junit-*.jar
+admin/libs/apiguardian*.jar
+admin/libs/jakarta.*.jar
+admin/libs/metadata-extractor-*.jar
+admin/libs/xmpcore-*.jar
+target
+# OAuth authorization-server persistent state (signing keys, registered
+# clients, refresh tokens).  Created at runtime in the deployed copy;
+# never check in.  oauth.db is the current SQLite database; the -journal,
+# -wal, and -shm files are SQLite's transactional sidecars.  oauth.ini is
+# the legacy ini file kept only for migration triggers.
+admin/src/main/backend/oauth.db
+admin/src/main/backend/oauth.db-journal
+admin/src/main/backend/oauth.db-wal
+admin/src/main/backend/oauth.db-shm
+admin/src/main/backend/oauth.ini
+admin/src/main/backend/oauth.ini.tmp
+admin/.mcp.json
+
+
+# Gradle
+# ------
+.gradle
+/buildSrc/build
+/buildSrc/subprojects/*/build
+/subprojects/*/build
+/subprojects/docs/src/samples/*/*/build
+/subprojects/internal-android-performance-testing/build-android-libs
+
+# IDEA
+# ----
+#     User-specific stuff
+.idea
+.idea/**/workspace.xml
+.idea/**/tasks.xml
+.idea/**/dictionaries
+.idea/**/shelf
+#     Sensitive or high-churn files
+.idea/**/dataSources/
+.idea/**/dataSources.ids
+.idea/**/dataSources.local.xml
+.idea/**/sqlDataSources.xml
+.idea/**/dynamic.xml
+.idea/**/uiDesigner.xml
+.idea/**/dbnavigator.xml
+#     Gradle
+.idea/**/gradle.xml
+.idea/**/libraries
+.shelf
+/*.iml
+/*.ipr
+/*.iws
+/buildSrc/.idea
+/buildSrc/.shelf
+/buildSrc/*.iml
+/buildSrc/*.ipr
+/buildSrc/*.iws
+/buildSrc/out
+/buildSrc/subprojects/*/*.iml
+/buildSrc/subprojects/*/out
+/out
+/subprojects/*/*.iml
+/subprojects/*/out
+/.teamcity/*.iml
+/.teamcity/target
+
+# Eclipse
+# -------
+*.classpath
+*.project
+*.settings
+/bin
+/subprojects/*/bin
+atlassian-ide-plugin.xml
+.metadata/
+
+# NetBeans
+# --------
+.nb-gradle
+.nb-gradle-properties
+
+# Vim
+# ---
+*.sw[op]
+
+# Emacs
+# -----
+*~
+\#*\#
+.\#*
+*.bak
+
+.vscode
+
+# Textmate
+# --------
+.textmate
+
+# Sublime Text
+# ------------
+*.sublime-*
+
+# jEnv
+# ----
+.java-version
+
+# macOS
+# ----
+.DS_Store
+
+# HPROF
+# -----
+*.hprof
+
+# Work dirs
+# ---------
+/incoming-distributions
+/intTestHomeDir
+
+# Logs
+# ----
+/*.log
+
+# oh-my-zsh gradle plugin
+.gradletasknamecache
+
+# TeXInfo stuff
+/manual/*.aux
+/manual/*.cp
+/manual/*.dvi
+/manual/*.fn
+/manual/*.fns
+/manual/*.ky
+/manual/*.log
+/manual/*.pg
+/manual/*.toc
+/manual/*.tp
+/manual/*.vr
+/manual/Kiss.pdf
+/manual/GroovyOverview.pdf
+
+/nbproject/private/
+admin/dist/
+
+src/main/frontend/lib/jquery*
+
+/build/
+manual/asciidoc/
+
+node_modules/
+package-lock.json
+
+
+# ===== tuxdom secrets and build artifacts =====
+# application.ini holds the database password and must never be committed.
+admin/src/main/backend/application.ini
+admin/src/main/backend/*.key
+admin/src/main/backend/first-admin-password.txt
+admin/src/main/backend/oauth.ini
+admin/src/main/backend/oauth.db
+admin/src/main/backend/DB.sqlite
+admin/work/
+client/build/
+packaging/client-rpm/BUILD*/
+packaging/client-rpm/RPMS/
+packaging/client-rpm/SRPMS/
+*.o
+*.so
+client/selinux/tmp/
+client/selinux/*.pp
+tests/unit/b64-test
+tests/unit/nss-harness
+
+# ===== additions at first commit =====
+# Maven-downloaded jars the existing admin/libs/ rules missed.  Every name
+# below is an <artifactId> in admin/pom.xml, so the build fetches them; they
+# are not vendored.
+admin/libs/abcl.jar
+admin/libs/bcprov-*.jar
+admin/libs/commons-compress-*.jar
+admin/libs/commons-io-*.jar
+admin/libs/commons-lang3-*.jar
+
+# Built packages.  These are the output of packaging/*/build-*.sh and are
+# rebuilt on demand; the server RPM alone is ~70 MB.
+packaging/*/out/
+
+# Compiled unit-test binaries (the TESTS list in tests/unit/Makefile).
+tests/unit/cache-test
+tests/unit/policy-version-test
+tests/unit/nss-initgroups-test
+
+# LaTeX byproducts.  The existing /manual/*.aux rules only match the top
+# level; the guides live one directory deeper.  The PDFs are kept on purpose
+# so the manuals are readable straight from the repository.
+manual/*/*.aux
+manual/*/*.log
+manual/*/*.out
+manual/*/*.toc
+
+# Machine-local tooling instructions (Code-RAG MCP block, rewritten by bld).
+admin/CLAUDE.local.md

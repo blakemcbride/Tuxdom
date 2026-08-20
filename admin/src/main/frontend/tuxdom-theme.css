@@ -1,0 +1,329 @@
+/*
+ * tuxdom administration console -- application theme.
+ *
+ * Application-layer styling only.  Nothing here belongs in kiss/, and this file
+ * sets Kiss's own design tokens rather than overriding component internals, so
+ * the framework tree stays application-neutral (see AI/KnowledgeBase.md).
+ *
+ * The visual goal follows the product plan: an administrator should be able to
+ * understand the organization's state in seconds, and every screen should read
+ * in ordinary business words.  So: plenty of whitespace, one accent colour, and
+ * exceptions coloured while normal states stay quiet.
+ */
+
+:root {
+    --tux-bg:          #f6f7f9;
+    --tux-surface:     #ffffff;
+    --tux-ink:         #1c2430;
+    --tux-muted:       #64707f;
+    --tux-line:        #dfe3e8;
+    --tux-accent:      #2f5d8a;
+    --tux-accent-soft: #eaf1f8;
+    --tux-ok:          #1f7a4d;
+    --tux-warn:        #9a6700;
+    --tux-bad:         #a4302a;
+    --tux-radius:      8px;
+
+    /* Kiss component tokens, so framework controls match without patching kiss/. */
+    --kiss-ui-accent:      #2f5d8a;
+    --kiss-ui-accent-soft: #eaf1f8;
+    --kiss-ui-radius:      8px;
+}
+
+body {
+    background: var(--tux-bg);
+    color: var(--tux-ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    margin: 0;
+}
+
+/* ---------------------------------------------------------------- shell -- */
+
+.tux-shell {
+    display: flex;
+    min-height: 100vh;
+}
+
+.tux-sidebar {
+    width: 190px;
+    flex: 0 0 190px;
+    background: var(--tux-surface);
+    border-right: 1px solid var(--tux-line);
+    padding: 18px 12px;
+    box-sizing: border-box;
+}
+
+.tux-brand {
+    font-weight: 650;
+    font-size: 15px;
+    padding: 0 8px 4px 8px;
+}
+
+.tux-org {
+    font-size: 12px;
+    color: var(--tux-muted);
+    padding: 0 8px 18px 8px;
+}
+
+/*  These select input[type=button], NOT push-button.
+    <push-button> is a placeholder: Kiss replaces the whole element at load time
+    with <input type="button" id="..."> (Utils.replaceHTML in
+    kiss/component/pushButton/PushButton.js), keeping the id and dropping the
+    tag.  So a rule written against `push-button`, or against a `button` inside
+    one, matches nothing once the page has loaded -- which is what these rules
+    did, silently, for the whole life of the console: the sidebar has been
+    rendering as default grey buttons flowing inline, two to a row, rather than
+    the full-width list intended here.
+    Found by rendering the console in a browser.  No test could have caught it;
+    every service behind the screen was answering perfectly the whole time.
+    `.tux-active` is toggled by the screens onto $$(id).element, which is that
+    same input, so the active rule targets the input directly too.             */
+.tux-nav input[type="button"],
+.tux-nav .tux-navbtn {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: none;
+    color: var(--tux-ink);
+    padding: 9px 10px;
+    margin-bottom: 2px;
+    border-radius: 6px;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.tux-nav input[type="button"]:hover,
+.tux-nav .tux-navbtn:hover {
+    background: var(--tux-accent-soft);
+}
+
+.tux-nav input[type="button"].tux-active,
+.tux-nav .tux-navbtn.tux-active {
+    background: var(--tux-accent);
+    color: #fff;
+    font-weight: 600;
+}
+
+.tux-nav-sep {
+    height: 1px;
+    background: var(--tux-line);
+    margin: 14px 8px;
+}
+
+.tux-main {
+    flex: 1 1 auto;
+    padding: 22px 26px;
+    min-width: 0;
+}
+
+/* ----------------------------------------------------------- typography -- */
+
+.tux-h1 {
+    font-size: 21px;
+    font-weight: 650;
+    margin: 0 0 3px 0;
+}
+
+.tux-sub {
+    color: var(--tux-muted);
+    font-size: 13px;
+    margin-bottom: 18px;
+}
+
+.tux-h2 {
+    font-size: 15px;
+    font-weight: 620;
+    margin: 0 0 10px 0;
+}
+
+.tux-muted { color: var(--tux-muted); }
+.tux-ok    { color: var(--tux-ok); }
+.tux-warn  { color: var(--tux-warn); }
+.tux-bad   { color: var(--tux-bad); }
+
+/* ---------------------------------------------------------------- cards -- */
+
+.tux-card {
+    background: var(--tux-surface);
+    border: 1px solid var(--tux-line);
+    border-radius: var(--tux-radius);
+    padding: 16px 18px;
+    margin-bottom: 16px;
+}
+
+.tux-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.tux-tile {
+    background: var(--tux-surface);
+    border: 1px solid var(--tux-line);
+    border-radius: var(--tux-radius);
+    padding: 14px 16px;
+}
+
+.tux-tile-n {
+    font-size: 26px;
+    font-weight: 650;
+    line-height: 1.15;
+}
+
+.tux-tile-l {
+    font-size: 12px;
+    color: var(--tux-muted);
+    margin-top: 2px;
+}
+
+/*
+ * Attention items are the only place the console raises its voice.  The product
+ * plan asks the dashboard to emphasize exceptions rather than produce noise, so
+ * everything else stays visually flat on purpose.
+ */
+.tux-attention {
+    border-left: 3px solid var(--tux-warn);
+    background: #fffaf0;
+    padding: 10px 14px;
+    border-radius: 4px;
+    margin-bottom: 8px;
+    font-size: 14px;
+}
+
+.tux-attention.tux-none {
+    border-left-color: var(--tux-ok);
+    background: #f2f9f5;
+}
+
+/* --------------------------------------------------------------- tables -- */
+
+.tux-toolbar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+}
+
+.tux-toolbar .tux-spacer { flex: 1 1 auto; }
+
+.tux-grid {
+    width: 100%;
+    height: calc(100vh - 260px);
+    min-height: 300px;
+}
+
+/* --------------------------------------------------------------- detail -- */
+
+.tux-detail-row {
+    display: flex;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--tux-line);
+    font-size: 14px;
+}
+
+.tux-detail-row:last-child { border-bottom: none; }
+
+.tux-detail-k {
+    flex: 0 0 150px;
+    color: var(--tux-muted);
+}
+
+.tux-chip {
+    display: inline-block;
+    background: var(--tux-accent-soft);
+    color: var(--tux-accent);
+    border-radius: 12px;
+    padding: 2px 10px;
+    font-size: 12px;
+    margin: 0 4px 4px 0;
+}
+
+.tux-form-row {
+    margin-bottom: 12px;
+}
+
+.tux-form-row label {
+    display: block;
+    font-size: 12px;
+    color: var(--tux-muted);
+    margin-bottom: 3px;
+}
+
+.tux-checklist {
+    max-height: 220px;
+    overflow-y: auto;
+    border: 1px solid var(--tux-line);
+    border-radius: 6px;
+    padding: 8px 10px;
+}
+
+.tux-checklist label {
+    display: block;
+    padding: 3px 0;
+    font-size: 14px;
+    color: var(--tux-ink);
+    cursor: pointer;
+}
+
+/* ------------------------------------------------------------------ */
+/*  The employee's self-service portal.                                */
+/*                                                                     */
+/*  It reuses the shell, sidebar and card styling above so that the two */
+/*  front ends look like one product; only what the portal adds is      */
+/*  defined here.                                                      */
+/* ------------------------------------------------------------------ */
+
+.portal-section        { max-width: 900px; }
+
+.portal-facts          { border-collapse: collapse; }
+.portal-facts th       { text-align: left; font-weight: 600; color: #555;
+                         padding: .35rem 1.5rem .35rem 0; vertical-align: top;
+                         white-space: nowrap; }
+.portal-facts td       { padding: .35rem 0; }
+
+.portal-label          { display: block; font-size: .85rem; color: #555;
+                         margin: .75rem 0 .25rem; }
+.portal-actions        { margin-top: 1rem; }
+/*  input[type=button], for the reason given at .tux-nav above.  */
+.portal-actions input[type="button"] { margin-right: .5rem; }
+
+.portal-note           { color: #666; font-size: .875rem; margin: .75rem 0 0; }
+.portal-state          { margin: 0 0 .5rem; }
+
+/*  A warning the person can act on, not a decorative alert: it says the
+    thing they would otherwise spend an afternoon discovering.           */
+.portal-warn           { background: #fff6e5; border-left: 3px solid #d98b00;
+                         padding: .6rem .8rem; margin: 0 0 1rem;
+                         font-size: .9rem; }
+
+.portal-list           { display: flex; flex-direction: column; gap: .25rem; }
+.portal-row            { padding: .6rem 0; border-bottom: 1px solid #eee;
+                         position: relative; }
+.portal-row:last-child { border-bottom: 0; }
+.portal-row-main       { font-size: .95rem; }
+.portal-row-sub        { color: #777; font-size: .825rem; margin-top: .15rem; }
+
+.portal-tag            { display: inline-block; background: #eef2f7; color: #445;
+                         border-radius: 4px; padding: 0 .4rem;
+                         font-size: .75rem; vertical-align: middle; }
+
+/*  A destructive action, so it is a plain link rather than a button that
+    invites clicking.                                                     */
+.portal-link           { position: absolute; right: 0; top: .6rem;
+                         background: none; border: 0; padding: 0;
+                         color: #a12; font-size: .85rem; cursor: pointer; }
+.portal-link:hover     { text-decoration: underline; }
+
+/*  The enrollment secret is meant to be selected and copied, so it wraps
+    rather than scrolling off the edge.                                   */
+/*  Holds both the enrollment URI (one long unbroken string) and the recovery
+    codes (one per line), so it must preserve newlines as well as wrap.        */
+.portal-secret         { font-family: ui-monospace, Menlo, Consolas, monospace;
+                         font-size: .8rem; word-break: break-all;
+                         white-space: pre-line;
+                         background: #f6f7f9; border-radius: 6px;
+                         padding: .6rem; margin: .5rem 0; }

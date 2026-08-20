@@ -1,0 +1,79 @@
+#!/usr/bin/make -f
+#
+# The Debian counterpart of packaging/server-rpm/.  Same layout, same units,
+# same one-command setup; what differs is packaging machinery, not behaviour.
+#
+# Like the RPM, nothing is compiled here.  build-server-deb.sh builds the
+# application first and stages the result, because building it needs the Kiss
+# "bld" tool, a JDK, and network access to fetch the framework's dependencies --
+# none of which belong inside a package build.
+
+SHARE  := /usr/share/tuxdom-server
+STATE  := /var/lib/tuxdom-server
+LOGDIR := /var/log/tuxdom-server
+BACKUP := /var/backups/tuxdom
+PKGDIR := debian/tuxdom-server
+
+%:
+	dh $@
+
+override_dh_auto_build:
+override_dh_auto_test:
+
+override_dh_auto_install:
+	install -d $(PKGDIR)$(SHARE)/tomcat
+	install -d $(PKGDIR)/etc/tuxdom/tomcat
+	install -d $(PKGDIR)$(STATE)/tomcat/webapps
+	install -d $(PKGDIR)$(STATE)/tomcat/work
+	install -d $(PKGDIR)$(STATE)/tomcat/temp
+	install -d $(PKGDIR)$(STATE)/tls
+	install -d $(PKGDIR)$(LOGDIR)
+	install -d $(PKGDIR)$(BACKUP)
+	install -d $(PKGDIR)/usr/bin
+	install -d $(PKGDIR)/lib/systemd/system
+	install -d $(PKGDIR)/usr/share/man/man8
+
+	install -m 0644 stage/tuxdom.war  $(PKGDIR)$(SHARE)/tuxdom.war
+	install -m 0644 admin/schema.sql         $(PKGDIR)$(SHARE)/schema.sql
+	install -m 0644 packaging/server-files/server.ini.template $(PKGDIR)$(SHARE)/server.ini.template
+
+	# CATALINA_HOME: package-owned, replaced wholesale on upgrade.  Tomcat's own
+	# webapps (docs, examples, manager) are deliberately not shipped.
+	cp -a stage/tomcat/bin $(PKGDIR)$(SHARE)/tomcat/
+	cp -a stage/tomcat/lib $(PKGDIR)$(SHARE)/tomcat/
+	chmod 0755 $(PKGDIR)$(SHARE)/tomcat/bin/*.sh
+
+	# CATALINA_BASE's configuration lives in /etc and is reached by a symlink,
+	# because Tomcat insists on $CATALINA_BASE/conf.
+	cp -a stage/tomcat/conf/web.xml             $(PKGDIR)/etc/tuxdom/tomcat/
+	cp -a stage/tomcat/conf/catalina.properties $(PKGDIR)/etc/tuxdom/tomcat/
+	cp -a stage/tomcat/conf/context.xml         $(PKGDIR)/etc/tuxdom/tomcat/
+	cp -a stage/tomcat/conf/logging.properties  $(PKGDIR)/etc/tuxdom/tomcat/
+	install -m 0644 packaging/server-files/server.xml $(PKGDIR)/etc/tuxdom/tomcat/server.xml
+	ln -sf /etc/tuxdom/tomcat $(PKGDIR)$(STATE)/tomcat/conf
+	ln -sf $(LOGDIR)                 $(PKGDIR)$(STATE)/tomcat/logs
+
+	install -m 0755 admin/bin/tuxdom-server $(PKGDIR)/usr/bin/tuxdom-server
+	install -m 0644 packaging/server-files/tuxdom-server.service        $(PKGDIR)/lib/systemd/system/
+	install -m 0644 packaging/server-files/tuxdom-server-backup.service $(PKGDIR)/lib/systemd/system/
+	install -m 0644 packaging/server-files/tuxdom-server-backup.timer   $(PKGDIR)/lib/systemd/system/
+	install -m 0644 docs/tuxdom-server.8 $(PKGDIR)/usr/share/man/man8/
+
+# Installing must not start or enable anything: "tuxdom-server setup" is
+# what turns this machine into a running server, and it is run when the
+# administrator is ready rather than when apt happens to finish.
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start --name=tuxdom-server
+	dh_installsystemd --no-enable --no-start --name=tuxdom-server-backup
+
+override_dh_fixperms:
+	dh_fixperms
+	# Root only: every file in here holds the policy signing key and the
+	# database password.  Also required by the backup unit's ProtectSystem
+	# namespace, which cannot start if the path is missing.
+	chmod 0700 $(PKGDIR)$(BACKUP)
+	chmod 0750 $(PKGDIR)/etc/tuxdom $(PKGDIR)/etc/tuxdom/tomcat
+	chmod 0750 $(PKGDIR)$(STATE) $(PKGDIR)$(LOGDIR)
+	chmod 0750 $(PKGDIR)$(STATE)/tomcat $(PKGDIR)$(STATE)/tomcat/webapps
+	chmod 0750 $(PKGDIR)$(STATE)/tomcat/work $(PKGDIR)$(STATE)/tomcat/temp
+	chmod 0750 $(PKGDIR)$(STATE)/tls

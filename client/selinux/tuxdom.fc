@@ -1,0 +1,41 @@
+# tuxdom file contexts.
+#
+# The agent binary gets its own domain via init_daemon_domain, and the state
+# and runtime directories get types the login domains are granted access to.
+#
+# Both /usr/bin and /usr/sbin are listed for the agent.  Fedora 42 merged
+# /usr/sbin into /usr/bin -- /usr/sbin is now a symlink, so a context matched
+# only against the /usr/sbin path never applies to the file that is actually
+# there, the binary keeps bin_t, and no domain transition happens: the agent
+# runs as init_t and every grant below it is dead code.  Listing the real path
+# fixes merged systems; keeping the old one covers distributions that still
+# have a separate /usr/sbin.
+
+/usr/bin/tuxdom-agent          --      gen_context(system_u:object_r:tuxdom_exec_t,s0)
+/usr/sbin/tuxdom-agent         --      gen_context(system_u:object_r:tuxdom_exec_t,s0)
+/var/lib/tuxdom(/.*)?                  gen_context(system_u:object_r:tuxdom_var_lib_t,s0)
+/run/tuxdom(/.*)?                      gen_context(system_u:object_r:tuxdom_var_run_t,s0)
+
+#  The one file the agent writes outside its own state directory.  Labelled
+#  explicitly so that a relabel puts it back where the policy expects it.
+/etc/ssh/sshd_config\.d/61-tuxdom-policy\.conf(\.new)? -- gen_context(system_u:object_r:tuxdom_sshd_conf_t,s0)
+
+#  The agent's Kerberos fragment, labelled as Kerberos configuration so the
+#  grant above is narrow and a relabel puts it back where policy expects it.
+/etc/krb5\.conf\.d/tuxdom\.conf -- gen_context(system_u:object_r:krb5_conf_t,s0)
+
+#  The agent's exports file, labelled as NFS export configuration so the grant
+#  above stays narrow.
+/etc/exports\.d/tuxdom\.exports -- gen_context(system_u:object_r:exports_t,s0)
+
+#  The machine keytab, labelled as a keytab rather than as agent state.
+#
+#  It lives in the agent's directory so that writing it needs no privilege over
+#  /etc -- but the services that CONSUME it (gssproxy for the NFS server,
+#  rpc.gssd for the client) run in their own domains and cannot read
+#  tuxdom_var_lib_t.  The consequence was an NFS server that could not
+#  verify any Kerberos credential and refused every mount with "access denied
+#  by server", naming neither SELinux nor the keytab.
+#
+#  More specific than the directory rule above, so it wins.
+/var/lib/tuxdom/krb5\.keytab -- gen_context(system_u:object_r:krb5_keytab_t,s0)

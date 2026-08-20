@@ -1,0 +1,49 @@
+<div>
+    <div class="tux-h1">Backups</div>
+    <div class="tux-sub">What has been kept, what is in it, and how to put it back.</div>
+
+    <div class="tux-toolbar">
+        <push-button id="bk-now">Back up now</push-button>
+        <push-button id="bk-refresh">Refresh</push-button>
+        <div class="tux-spacer"></div>
+        <span class="tux-muted" id="bk-count"></span>
+    </div>
+
+    <div id="bk-list" class="portal-list"></div>
+
+    <popup id="bk-verify-popup" width="560px" height="440px">
+        <popup-title>What is in this backup</popup-title>
+        <popup-body>
+            <div class="tux-h2" id="bk-verify-name">&nbsp;</div>
+            <div id="bk-warnings"></div>
+            <div class="portal-secret" id="bk-manifest">&nbsp;</div>
+            <div class="portal-actions">
+                <push-button id="bk-verify-close">Close</push-button>
+            </div>
+        </popup-body>
+    </popup>
+
+    <popup id="bk-restore-popup" width="560px" height="420px">
+        <popup-title>Restore this server</popup-title>
+        <popup-body>
+            <!--
+                Stated before anything else, because it is the part people do
+                not expect: this replaces the database the console is running
+                on.  Every session ends, including this one.
+            -->
+            <div class="portal-warn">
+                This replaces everything on this server with the contents of the backup.
+                Every person signed in — including you — will be signed out, and the
+                server must be restarted afterwards.
+            </div>
+            <div id="bk-restore-warnings"></div>
+            <p class="portal-note">To confirm, type the backup's name exactly:</p>
+            <div class="tux-h2" id="bk-restore-name">&nbsp;</div>
+            <text-input id="bk-restore-confirm" style="width:100%"></text-input>
+            <div class="portal-actions">
+                <push-button id="bk-restore-go">Restore</push-button>
+                <push-button id="bk-restore-cancel">Cancel</push-button>
+            </div>
+        </popup-body>
+    </popup>
+</div>

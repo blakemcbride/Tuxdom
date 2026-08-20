@@ -1,0 +1,443 @@
+policy_module(tuxdom, 0.1.0)
+
+########################################################################
+#
+# tuxdom SELinux policy.
+#
+# Fedora ships SELinux enforcing.  Without this module the agent starts fine
+# and NSS lookups still work from an unconfined shell -- which is exactly what
+# makes the problem easy to miss -- but every confined login path is denied
+# when it tries to reach the agent socket.  sshd_t, the sudo domains,
+# local_login_t, systemd_logind_t and xdm_t are all confined, so ssh, sudo,
+# console login and gdm each fail independently while "getent passwd" from a
+# terminal keeps working.
+#
+# The important grant is to the nsswitch_domain attribute.  Reference policy
+# already applies that attribute to every domain that performs an NSS lookup,
+# so granting it access to the read-only socket covers the login paths without
+# enumerating them and without missing one that is added to the base policy
+# later.
+#
+# Everything that names a specific login domain is wrapped in optional_policy.
+# A module that hard-requires a type absent from the running policy does not
+# partially apply -- it fails to load outright, leaving the machine with no
+# policy at all.  A Cloud or minimal install legitimately lacks types a
+# workstation has, so each grant is made independently skippable.
+#
+########################################################################
+
+require {
+    attribute nsswitch_domain;
+    type home_root_t;
+    type user_home_dir_t;
+}
+
+########################################
+#
+# Declarations
+#
+
+type tuxdom_t;
+type tuxdom_exec_t;
+init_daemon_domain(tuxdom_t, tuxdom_exec_t)
+
+# The unit sets NoNewPrivileges=yes.  Under NNP the kernel refuses an SELinux
+# domain transition unless it is explicitly permitted, so without this the
+# agent silently keeps running as init_t: the binary is labelled correctly, the
+# transition rule exists, and none of it takes effect.  Nothing is denied --
+# init_t is more privileged than tuxdom_t -- so the daemon works
+# perfectly while being entirely unconfined, which is the failure mode this
+# whole module exists to prevent.
+init_nnp_daemon_domain(tuxdom_t)
+
+# The runtime directory holding both sockets.
+type tuxdom_var_run_t;
+files_pid_file(tuxdom_var_run_t)
+
+# Machine key, cached policy, and the offline credential cache.
+type tuxdom_var_lib_t;
+files_type(tuxdom_var_lib_t)
+
+########################################
+#
+# The agent itself
+#
+
+# Talks HTTPS to the central server.  http_port_t already covers 443 as well as
+# 80, but the server can legitimately be on any port an administrator chose, so
+# the all-ports grant is what actually makes this work in the field; the named
+# one is kept because it documents the expected case.
+corenet_tcp_connect_http_port(tuxdom_t)
+corenet_tcp_connect_all_ports(tuxdom_t)
+sysnet_dns_name_resolve(tuxdom_t)
+
+allow tuxdom_t self:tcp_socket create_stream_socket_perms;
+allow tuxdom_t self:unix_stream_socket create_stream_socket_perms;
+allow tuxdom_t self:capability { chown fowner dac_override setgid setuid };
+allow tuxdom_t self:process { setcap signal };
+
+# Its own state.
+manage_files_pattern(tuxdom_t, tuxdom_var_lib_t, tuxdom_var_lib_t)
+manage_dirs_pattern(tuxdom_t, tuxdom_var_lib_t, tuxdom_var_lib_t)
+files_var_lib_filetrans(tuxdom_t, tuxdom_var_lib_t, { file dir })
+
+# The two sockets.
+manage_files_pattern(tuxdom_t, tuxdom_var_run_t, tuxdom_var_run_t)
+manage_dirs_pattern(tuxdom_t, tuxdom_var_run_t, tuxdom_var_run_t)
+manage_sock_files_pattern(tuxdom_t, tuxdom_var_run_t, tuxdom_var_run_t)
+files_pid_filetrans(tuxdom_t, tuxdom_var_run_t, { dir sock_file })
+
+# Creating home directories for central users at first login, and labeling
+# them correctly afterward.
+#
+# The file transitions are what make this work.  Granting create on the target
+# types is not enough: with no transition the kernel gives a new directory in
+# /home the type of /home itself (home_root_t), which is a type this domain has
+# no business creating, so the create is denied and the user gets a login with
+# no home directory.  The two filetrans rules say a directory made here becomes
+# user_home_dir_t, and anything copied into it from /etc/skel becomes
+# user_home_t -- the same labels useradd and oddjob-mkhomedir produce, so a
+# home directory created by the agent is indistinguishable from a local one.
+allow tuxdom_t home_root_t:dir { search write add_name remove_name };
+userdom_home_filetrans_user_home_dir(tuxdom_t)
+userdom_manage_user_home_content_dirs(tuxdom_t)
+userdom_manage_user_home_content_files(tuxdom_t)
+userdom_user_home_dir_filetrans_user_home_content(tuxdom_t, { dir file lnk_file })
+allow tuxdom_t user_home_dir_t:dir { create setattr relabelfrom relabelto };
+allow tuxdom_t user_home_dir_t:file { create write setattr relabelfrom relabelto };
+files_read_etc_files(tuxdom_t)
+auth_use_nsswitch(tuxdom_t)
+logging_send_syslog_msg(tuxdom_t)
+miscfiles_read_localization(tuxdom_t)
+miscfiles_read_generic_certs(tuxdom_t)
+
+########################################
+#
+# Reaching the agent from the login path
+#
+# nss.sock is the read-only identity socket.  Every domain that performs an NSS
+# lookup needs it, which is precisely what the nsswitch_domain attribute
+# describes -- granting the attribute rather than a hand-written list means a
+# domain added to the base policy later is covered automatically.
+#
+
+allow nsswitch_domain tuxdom_var_run_t:dir search_dir_perms;
+allow nsswitch_domain tuxdom_var_run_t:sock_file write;
+allow nsswitch_domain tuxdom_t:unix_stream_socket connectto;
+
+########################################
+#
+# pam.sock carries passwords and access decisions, so it is granted only to the
+# domains that actually authenticate people -- not to the whole attribute.
+# Enumerating them here is deliberate: the list is short, and every addition to
+# it should be a conscious decision rather than something inherited.
+#
+# One optional_policy block per domain, rather than one block listing them all.
+# A single block is all-or-nothing: if any one type in it is missing, the whole
+# block is dropped and the other domains silently lose their grant.  Separate
+# blocks fail independently, which is the point of making them optional.
+#
+
+# ssh
+optional_policy(`
+    gen_require(`
+        type sshd_t;
+    ')
+
+    allow sshd_t tuxdom_var_run_t:dir search_dir_perms;
+    allow sshd_t tuxdom_var_run_t:sock_file write;
+    allow sshd_t tuxdom_t:unix_stream_socket connectto;
+')
+
+# sudo.  There is no bare sudo_t in the targeted policy -- sudo domains are
+# created per role by sudo_role_template (staff_sudo_t, unconfined_sudo_t, and
+# so on), all carrying the sudodomain attribute.  Granting the attribute covers
+# every role, including ones an administrator adds later.
+optional_policy(`
+    gen_require(`
+        attribute sudodomain;
+    ')
+
+    allow sudodomain tuxdom_var_run_t:dir search_dir_perms;
+    allow sudodomain tuxdom_var_run_t:sock_file write;
+    allow sudodomain tuxdom_t:unix_stream_socket connectto;
+')
+
+# Console login on a tty -- /bin/login, a different domain from sshd_t and the
+# one a server install exercises most.
+optional_policy(`
+    gen_require(`
+        type local_login_t;
+    ')
+
+    allow local_login_t tuxdom_var_run_t:dir search_dir_perms;
+    allow local_login_t tuxdom_var_run_t:sock_file write;
+    allow local_login_t tuxdom_t:unix_stream_socket connectto;
+')
+
+# Session registration, and the PAM stack logind itself runs.
+optional_policy(`
+    gen_require(`
+        type systemd_logind_t;
+    ')
+
+    allow systemd_logind_t tuxdom_var_run_t:dir search_dir_perms;
+    allow systemd_logind_t tuxdom_var_run_t:sock_file write;
+    allow systemd_logind_t tuxdom_t:unix_stream_socket connectto;
+')
+
+# Graphical login (gdm).
+optional_policy(`
+    gen_require(`
+        type xdm_t;
+    ')
+
+    allow xdm_t tuxdom_var_run_t:dir search_dir_perms;
+    allow xdm_t tuxdom_var_run_t:sock_file write;
+    allow xdm_t tuxdom_t:unix_stream_socket connectto;
+')
+
+# cron runs the account and session PAM stacks for the job's owner, so a
+# central user's crontab needs the same access an interactive login does.
+optional_policy(`
+    gen_require(`
+        type crond_t;
+    ')
+
+    allow crond_t tuxdom_var_run_t:dir search_dir_perms;
+    allow crond_t tuxdom_var_run_t:sock_file write;
+    allow crond_t tuxdom_t:unix_stream_socket connectto;
+')
+
+# An administrator's own shell -- su, passwd, and the tuxdom CLI.
+optional_policy(`
+    gen_require(`
+        type unconfined_t;
+    ')
+
+    allow unconfined_t tuxdom_var_run_t:dir search_dir_perms;
+    allow unconfined_t tuxdom_var_run_t:sock_file write;
+    allow unconfined_t tuxdom_t:unix_stream_socket connectto;
+')
+
+# ---------------------------------------------------------------------------
+# Applying computer policy to sshd's configuration.
+#
+# Version 2 plan section 12 puts "root SSH login permitted" in the policy
+# catalogue, so the agent writes one drop-in under /etc/ssh/sshd_config.d.
+#
+# THE GRANT IS TO ONE FILE, NOT TO /etc.
+#
+# The obvious rule -- allow tuxdom_t etc_t:file manage_file_perms -- would
+# let this agent write anything in /etc that carries the default label: fstab,
+# shadow's directory, every drop-in of every other service.  An agent that
+# applies a fixed catalogue of settings needs exactly the files those settings
+# live in, and a management agent that can rewrite /etc is a remote root shell
+# with extra steps.
+#
+# So the drop-in gets its own type, a name-based transition puts new files into
+# it, and sshd is allowed to read it.  The .new temporary needs the same
+# treatment: the agent writes and renames so an interrupted apply leaves the
+# previous configuration rather than half of the new one, and without a
+# transition on that name the temporary would be created as etc_t and denied.
+type tuxdom_sshd_conf_t;
+files_config_file(tuxdom_sshd_conf_t)
+
+allow tuxdom_t tuxdom_sshd_conf_t:file manage_file_perms;
+allow tuxdom_t etc_t:dir { search getattr read open add_name remove_name write };
+
+filetrans_pattern(tuxdom_t, etc_t, tuxdom_sshd_conf_t, file, "61-tuxdom-policy.conf")
+filetrans_pattern(tuxdom_t, etc_t, tuxdom_sshd_conf_t, file, "61-tuxdom-policy.conf.new")
+
+# The agent restarts sshd after changing the file.  Without this the setting is
+# written and does not take effect until something else restarts the service --
+# the same "configuration looks applied, behaviour unchanged" trap the packaging
+# hit.
+optional_policy(`
+    gen_require(`
+        type sshd_t;
+    ')
+
+    allow sshd_t tuxdom_sshd_conf_t:file read_file_perms;
+')
+
+########################################
+#
+# Software installation policy (version 2 plan sections 18 to 20).
+#
+# The agent installs and removes packages by asking systemd to run the package
+# manager as a separate transient unit, so the transaction is a child of PID 1
+# rather than of the agent and does not inherit the agent's sandbox.  That
+# design is what keeps this section short: PID 1 runs dnf in dnf's own domain,
+# so nothing here has to describe what a package manager does -- no rules about
+# writing /usr, resolving dependencies, or reaching the network.
+#
+# WHAT THIS COSTS, STATED PLAINLY
+#
+# `system { start }` against init_t is the right to ask systemd to run a unit,
+# and it is the privilege the whole design rests on.  No arrangement of helper
+# binaries or extra domains removes it; they only move it somewhere less
+# obvious.  It is granted here, in one place, with its name on it.
+#
+# execute on bin_t is broad -- it lets the agent run anything in /usr/bin --
+# and is acceptable only because of execute_no_trans: whatever the agent runs
+# stays in tuxdom_t and inherits exactly these permissions, so running
+# a shell gains an attacker nothing they did not already have.
+#
+# Every rule below was added in response to a denial observed on a real Fedora
+# machine, not from reading documentation.  The first attempt granted none of
+# them and the feature reported "no supported package manager was found" on the
+# distribution it was written for.
+corecmd_exec_bin(tuxdom_t)
+
+gen_require(`
+    type init_t;
+')
+
+allow tuxdom_t init_t:system { start status };
+allow tuxdom_t init_t:dir search;
+allow tuxdom_t init_t:lnk_file read;
+
+# Reading the package database, so `rpm -q` can answer whether a package is
+# installed.  Without this the agent cannot tell, and an agent that cannot tell
+# will either reinstall endlessly or silently decide there is nothing to remove.
+#
+# The write permission on a read-only query is not a mistake.  The rpm database
+# is SQLite in WAL mode, and a WAL reader must write the -shm and -wal
+# companions and take .rpm.lock; a query without it either fails or silently
+# falls back, and a package-state check that can be quietly wrong is worse than
+# one that errors.  It grants nothing the agent does not already have: a domain
+# that may ask PID 1 to start a package transaction can rewrite this database
+# the long way round.
+optional_policy(`
+    gen_require(`
+        type rpm_exec_t;
+        type rpm_var_lib_t;
+    ')
+
+    allow tuxdom_t rpm_exec_t:file { read getattr open execute execute_no_trans map };
+    allow tuxdom_t rpm_var_lib_t:dir { search getattr open read };
+    allow tuxdom_t rpm_var_lib_t:file { read getattr open map lock write };
+    allow tuxdom_t rpm_var_lib_t:lnk_file read;
+')
+
+# Inventory (version 2 plan section 22).
+#
+# Two facts the agent reports need permissions that are easy to overlook,
+# because the calls that gather them look like pure computation:
+#
+#   - statvfs("/") is a filesystem getattr.  Denied, it returns an error and
+#     the agent reports no disk figures at all -- so "show computers with less
+#     than 10 GB free" silently matches nothing and the nearly-full check never
+#     fires.  A compliance rule that cannot see its input does not fail loudly;
+#     it reports everything as fine.
+#
+#   - /proc/cpuinfo is proc_t.  Denied, the CPU model comes through empty.
+#
+# Both were found by reading the audit log after the fields arrived blank from
+# a machine that plainly had a disk and a CPU.
+gen_require(`
+    type fs_t;
+    type proc_t;
+')
+
+allow tuxdom_t fs_t:filesystem getattr;
+allow tuxdom_t proc_t:file { read getattr open };
+allow tuxdom_t proc_t:dir { search getattr open read };
+allow tuxdom_t proc_t:lnk_file read;
+
+# Reading the result of a transient unit.
+#
+# systemd-run --wait needs `status` on the unit it created to retrieve the exit
+# code.  Without it, systemd refuses the query and systemd-run reports success
+# for a unit that FAILED -- which is far worse than a plain denial.  It turned a
+# failed rollback into the log line "upgrade: rolled back successfully" while
+# the broken agent stayed installed, and the retry loop that exists precisely
+# for this case never engaged because nothing had reported a failure.
+#
+# A denial that makes a failure look like a success is the most expensive kind
+# there is, because every check downstream is now reasoning from a false
+# premise.
+gen_require(`
+    type systemd_unit_file_t;
+')
+
+allow tuxdom_t systemd_unit_file_t:service { start status stop };
+
+# Kerberos client configuration.
+#
+# The agent writes two things so that a machine can use the organization's
+# realm without anybody configuring it by hand:
+#
+#   /etc/krb5.conf.d/tuxdom.conf   labelled krb5_conf_t by the .fc below
+#   /etc/hosts                            net_conf_t, so names resolve with no DNS
+#
+# Both are granted specifically rather than with files_manage_etc_files(), which
+# would let this agent rewrite anything in /etc.  The unit's ReadWritePaths
+# makes the same distinction, and for the same reason: a management agent that
+# can write all of /etc is a way to change anything on the machine.
+gen_require(`
+    type krb5_conf_t;
+    type net_conf_t;
+    type etc_t;
+')
+
+manage_files_pattern(tuxdom_t, krb5_conf_t, krb5_conf_t)
+manage_files_pattern(tuxdom_t, net_conf_t, net_conf_t)
+
+# Creating the temporary file that makes the krb5 replacement atomic needs to
+# add a name to the directory it lives in, which is plain etc_t.  Only the
+# directory operations -- this grants nothing over the files in it.
+allow tuxdom_t etc_t:dir { write add_name remove_name };
+
+# A file named exactly "tuxdom.conf", created by this agent in an etc_t
+# directory, becomes krb5_conf_t.  A named transition rather than a blanket one:
+# it labels that file and nothing else, so the manage rule above stays as narrow
+# as it reads.
+filetrans_pattern(tuxdom_t, etc_t, krb5_conf_t, file, "tuxdom.conf")
+
+# Shared directories.
+#
+# The agent writes one exports file it owns, applies ACLs to the directories
+# being shared, and writes mount units under /run.  Granted specifically rather
+# than with files_manage_etc_files() or a blanket var_t rule, for the reason the
+# Kerberos block above gives: a management agent that can write anything is a
+# way to change anything.
+gen_require(`
+    type exports_t;
+    type var_t;
+    type mnt_t;
+    type init_var_run_t;
+')
+
+manage_files_pattern(tuxdom_t, exports_t, exports_t)
+
+# Setting an ACL is setattr on the directory itself; the agent does not read or
+# write the CONTENTS of what it shares, and is not granted that.
+allow tuxdom_t var_t:dir { getattr search open read setattr };
+allow tuxdom_t mnt_t:dir { getattr search open read write add_name setattr };
+
+# Mount and automount units live in /run/systemd/system, which is
+# systemd_unit_file_t -- NOT init_var_run_t, which was the first guess and
+# produced "Permission denied" with the path in the message and no clue as to
+# the type.  Files created there by this agent become unit files, which is what
+# they are.
+manage_files_pattern(tuxdom_t, systemd_unit_file_t, systemd_unit_file_t)
+allow tuxdom_t systemd_unit_file_t:dir { write add_name remove_name search open read getattr create setattr };
+filetrans_pattern(tuxdom_t, systemd_unit_file_t, systemd_unit_file_t, file)
+
+# Registering an export with the kernel.
+#
+# exportfs writes the export table through /proc/fs/nfsd (nfsd_fs_t).  Without
+# this the agent writes a perfectly correct exports FILE, exportfs appears to
+# succeed, and nothing is actually exported -- so every mount is refused with
+# "access denied by server", which sounds like a permissions problem with the
+# share and is not.  The exports file existing is not the same as the export
+# existing, and only the kernel knows the difference.
+gen_require(`
+    type nfsd_fs_t;
+')
+
+allow tuxdom_t nfsd_fs_t:dir { search getattr open read };
+allow tuxdom_t nfsd_fs_t:file { getattr open read write };
+allow tuxdom_t nfsd_fs_t:filesystem getattr;

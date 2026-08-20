@@ -1,0 +1,7 @@
+tuxdom-client (0.1.0-1) unstable; urgency=medium
+
+  * Initial Debian package.
+  * PAM and NSS are wired through pam-auth-update rather than authselect;
+    see /usr/libexec/tuxdom/tuxdom-pam-auth-update.
+
+ -- tuxdom <noreply@example.com>  Thu, 13 Aug 2026 00:00:00 +0000

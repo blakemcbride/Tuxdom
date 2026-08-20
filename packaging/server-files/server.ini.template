@@ -1,0 +1,81 @@
+[main]
+
+#
+# tuxdom server configuration.
+#
+# Written by "tuxdom-server setup".  The values marked GENERATED were
+# created for this installation and are not guessable; do not copy this file
+# between servers.
+#
+# This file is the only place secrets live, and it is the reason
+# "tuxdom-server backup" captures it alongside the database and the
+# signing key.  Mode 0640, owned by root:tuxdom.
+#
+
+# ===== DATABASE =====
+
+DatabaseType = PostgreSQL
+DatabaseHost = @DB_HOST@
+DatabasePort = @DB_PORT@
+DatabaseName = @DB_NAME@
+DatabaseSchema = public
+DatabaseUser = @DB_USER@
+# Generated for this installation by "tuxdom-server setup".
+#
+# Note for anyone editing this file by hand: a "#" only starts a comment at
+# the beginning of a line.  Appending one to a value makes it part of the
+# value, which for a password produces an authentication failure that looks
+# like the database rejecting a correct credential.
+DatabasePassword = "@DB_PASSWORD@"
+
+# ===== TUXDOM =====
+
+# The Ed25519 key that signs policy snapshots sent to managed computers.
+#
+# This is the highest-value secret in the system: it alone converts a copy of
+# this file plus the key into the ability to grant root on every computer in the
+# organization.  It is also the one thing that, if lost, requires every enrolled
+# computer to re-enroll -- agents pin the public half at join time.  Back it up
+# and keep the backup offline.
+PolicySigningKeyFile = /var/lib/tuxdom-server/policy-signing.key
+
+# The certificate this server presents on 8443.
+#
+# Enrollment binds to it: a joining computer HMACs the certificate it was
+# actually served, keyed by the enrollment code, and this server independently
+# computes the digest of the file named here and compares.  The two must
+# therefore be the same certificate.  If you replace the certificate in
+# server.xml, change this path to match -- otherwise every join fails with a
+# certificate mismatch, which is the correct response to what would otherwise be
+# indistinguishable from a man in the middle.
+TlsCertificateFile = /var/lib/tuxdom-server/tls/server.crt
+
+# AllowInsecureEnrollment is deliberately absent.
+#
+# Setting it true permits a computer to join without proving it reached the real
+# server, which is exactly the attack the enrollment handshake exists to stop.
+# It is a development-only switch.  Leaving it out means enrollment fails closed
+# if TlsCertificateFile is ever wrong, which is the failure you want.
+
+# Replay window for signed agent requests, in seconds.  Agents whose clocks are
+# further out than this are refused with a message naming clock skew.
+AgentClockSkewSeconds = 60
+
+# How long an enrollment code stays usable, in seconds.
+EnrollmentCodeTtlSeconds = 900
+
+# ===== ORGANIZATION =====
+# Used only on a fresh database, at first start.
+
+OrganizationName = "@ORGANIZATION@"
+FirstAdministrator = @ADMIN_USER@
+
+# ===== SIZING =====
+
+# Maximum simultaneous web services; further requests queue.  The database pool
+# is derived from this (ceiling MaxWorkerThreads + 5), so raising it raises the
+# server's demand on PostgreSQL's max_connections.
+MaxWorkerThreads = 30
+
+# Console idle timeout, in seconds.
+UserInactiveSeconds = 900

@@ -1,0 +1,67 @@
+[Unit]
+Description=Tuxdom agent
+Documentation=man:tuxdom(8)
+# The agent answers NSS and PAM, so it must be up before anything tries to
+# authenticate.  It is not After=network-online.target on purpose: it has to
+# start and serve cached policy even with no network at all, which is exactly
+# the case offline login exists for.
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=@SBINDIR@/tuxdom-agent
+Restart=always
+RestartSec=5s
+RuntimeDirectory=tuxdom
+RuntimeDirectoryMode=0755
+StateDirectory=tuxdom
+#  0711, matching tmpfiles.d.  systemd re-applies this on every start, so a
+#  mode set anywhere else is undone the next time the agent restarts -- which is
+#  exactly what happened: the SSH keys command stopped being able to read the
+#  policy, and it stopped at a restart rather than at the change that caused it.
+#  Traverse, not list; the offline credential cache keeps its own 0600.
+StateDirectoryMode=0711
+
+# The agent needs root to create home directories and read its own key, but
+# nothing beyond that.
+NoNewPrivileges=yes
+ProtectSystem=strict
+#  /etc/ssh/sshd_config.d is writable so central policy can set the SSH options
+#  it is allowed to set (see tux_policy_apply_settings).  ProtectSystem=strict
+#  makes the rest of /etc read-only, and it stays that way: an agent that
+#  applies a fixed catalogue of settings needs exactly the directories those
+#  settings live in, not /etc.  Widening this list is how a management agent
+#  turns into a way to change anything on the machine.
+#
+#  The agent reported "Read-only file system" and named the file when this was
+#  missing, which is why the omission took a minute to find rather than an
+#  afternoon.
+#  /etc/krb5.conf.d is one directory holding one file this agent owns; the
+#  stock /etc/krb5.conf already includes it, so the administrator's own file is
+#  never touched.  /etc/hosts is a single FILE, so the agent can replace its
+#  contents and still cannot create anything else in /etc.
+#  Shared directories add two more, each as narrow as the others:
+#  /etc/exports.d holds one file this agent owns (the administrator's
+#  /etc/exports is never touched), and /run/systemd/system is where the mount
+#  and automount units go -- /run rather than /etc so they vanish on reboot and
+#  are rewritten from policy, which means a withdrawn share cannot leave a unit
+#  behind on a machine that was switched off when it was withdrawn.
+#  /srv is where shared directories conventionally live and is where ACLs are
+#  applied.
+#  Every path is prefixed "-" so that one which does not exist is skipped
+#  rather than failing the whole list.  Without this, /etc/krb5.conf.d being
+#  absent -- as it is on Debian until krb5 is installed -- made the ENTIRE
+#  sandbox fall back to read-only, so unrelated writes to /etc/hosts failed
+#  with "Read-only file system" and named nothing that was actually wrong.
+ReadWritePaths=-/var/lib/tuxdom -/run/tuxdom -/home -/etc/ssh/sshd_config.d -/etc/krb5.conf.d -/etc/krb5.conf -/etc/hosts -/etc/exports.d -/run/systemd/system -/srv -/mnt
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=no
+MemoryDenyWriteExecute=no
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_SETUID CAP_SETGID
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+# The account the server runs as.  Declared here rather than created by a
+# scriptlet so that RPM's own user/group dependency generator is satisfied --
+# without it, the %attr entries in %files produce "nothing provides
+# user(tuxdom)" and the package refuses to install.
+#
+# No shell and no writable home: the server reads its configuration and writes
+# its own state, and has no reason to be able to log in.
+u tuxdom - "tuxdom server" /var/lib/tuxdom-server /sbin/nologin

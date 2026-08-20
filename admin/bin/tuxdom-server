@@ -1,0 +1,1100 @@
+#!/usr/bin/env bash
+#
+# tuxdom server operator tool.
+#
+#   tuxdom-server backup [file]
+#   tuxdom-server restore <file>
+#   tuxdom-server status
+#   tuxdom-server logs [--since 1h] [--user NAME]
+#
+# The product plan asks for backup and restore to each have one obvious command
+# (section 22) and for diagnostics that explain problems in actionable language
+# rather than error codes (section 23).  This is that command.
+#
+# What a backup MUST contain, and why:
+#
+#   the database          users, groups, computers, machine public keys, rules
+#   policy-signing.key    without it every enrolled computer must re-enroll,
+#                         because agents pin the public half at join time
+#   application.ini       database credentials and configuration
+#   the TLS material      so restoring does not change the certificate that
+#                         joining clients bind their enrollment to
+#   the Kerberos realm    the KDC database AND its master key stash.  Without
+#                         the stash the database cannot be read at all, so a
+#                         backup holding one and not the other is worthless.
+#                         Losing both means every credential in the organization
+#                         is unrecoverable: every machine re-enrolled, every
+#                         principal recreated, every password reset.
+#
+# Leaving the signing key out would produce a backup that restores cleanly and
+# silently breaks every managed computer -- the worst possible kind, because
+# nothing looks wrong until someone tries to log in.
+#
+set -uo pipefail
+
+BACKUP_DIR="${TUX_BACKUP_DIR:-/var/backups/tuxdom}"
+
+die()  { echo "tuxdom-server: $*" >&2; exit 1; }
+info() { echo "$*"; }
+
+# --- layout ------------------------------------------------------------------
+#
+# One tool serves both an installed server and a development tree.  They differ
+# in every path, and the alternative -- two copies of backup and restore -- is
+# how the packaged one ends up subtly wrong: the operator commands that matter
+# most are the ones exercised least, so they must be the same code.
+#
+# The installed layout is recognized by its configuration file rather than by
+# asking systemd or looking at the running process, so it is also the right
+# answer on a server that is currently stopped or broken, which is when someone
+# is most likely to be running this.
+
+CONFIG_ETC="/etc/tuxdom/server.ini"
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+
+# Recognized by where this script itself lives, plus the package's own
+# directory.  Keying off the configuration file instead would be circular:
+# "setup" exists precisely to create that file, so on the one run that matters
+# most it does not exist yet.  Keying off the script's location also means a
+# development tree still behaves like one on a machine that happens to have the
+# package installed as well.
+# TUX_UPGRADE_TMPDIR is set when "upgrade" has re-exec'd itself from a copy in
+# /tmp, to get out of the way of the package manager replacing this file.  That
+# copy is still operating on an installed server, but it no longer lives under
+# /usr -- so without this it would decide it was a development tree and refuse
+# to do the very thing it was re-exec'd to do.
+if [ -d /usr/share/tuxdom-server ] \
+   && { [ "${SELF#/usr/}" != "$SELF" ] || [ -n "${TUX_UPGRADE_TMPDIR:-}" ]; }; then
+    INSTALLED=1
+    INI="$CONFIG_ETC"
+    STATE_DIR="/var/lib/tuxdom-server"
+    LOG_DIR="/var/log/tuxdom-server"
+    SERVICE="tuxdom-server"
+    SHARE_DIR="/usr/share/tuxdom-server"
+else
+    INSTALLED=0
+    APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    STATE_DIR="$APP_DIR/src/main/backend"
+    INI="$STATE_DIR/application.ini"
+    LOG_DIR="$APP_DIR/tomcat/logs"
+    SERVICE=""
+    SHARE_DIR="$APP_DIR"
+fi
+
+# --- configuration -----------------------------------------------------------
+
+ini_get() {   # ini_get <key>
+    [ -f "$INI" ] || return 1
+    sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$INI" | head -1 \
+        | sed -e 's/[[:space:]]*#.*$//' -e 's/[[:space:]]*$//' | tr -d '"'
+}
+
+# Resolve a path from the configuration.  Installed values are absolute;
+# development ones are relative to the backend directory, the way Kiss itself
+# resolves them.
+conf_path() {   # conf_path <value>
+    case "${1:-}" in
+        /*) printf '%s' "$1" ;;
+        "") printf '' ;;
+        *)  printf '%s/%s' "$STATE_DIR" "$1" ;;
+    esac
+}
+
+load_config() {
+    DB_NAME="$(ini_get DatabaseName)"
+    DB_USER="$(ini_get DatabaseUser)"
+    DB_PASS="$(ini_get DatabasePassword)"
+    DB_HOST="$(ini_get DatabaseHost)"; DB_HOST="${DB_HOST:-localhost}"
+    DB_PORT="$(ini_get DatabasePort)"; DB_PORT="${DB_PORT:-5432}"
+    SIGNING_KEY="$(ini_get PolicySigningKeyFile)"; SIGNING_KEY="${SIGNING_KEY:-policy-signing.key}"
+    [ -n "$DB_NAME" ] || die "could not read DatabaseName from $INI"
+}
+
+# What version is running.  A packaged server knows from the package; a
+# development tree does not have one and says so rather than inventing it.
+server_version() {
+    if [ "$INSTALLED" = 1 ] && command -v rpm >/dev/null 2>&1; then
+        rpm -q --qf '%{VERSION}-%{RELEASE}' tuxdom-server 2>/dev/null && return
+    fi
+    if [ "$INSTALLED" = 1 ] && command -v dpkg-query >/dev/null 2>&1; then
+        dpkg-query -W -f '${Version}' tuxdom-server 2>/dev/null && return
+    fi
+    echo "development tree ($SHARE_DIR)"
+}
+
+psql_q() {   # psql_q <sql>
+    PGPASSWORD="$DB_PASS" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -tAc "$1" 2>/dev/null
+}
+
+# --- backup ------------------------------------------------------------------
+
+cmd_backup() {
+    load_config
+    local out="" keep=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --keep) keep="$2"; shift 2 ;;
+            -*)     die "unknown option: $1" ;;
+            *)      out="$1"; shift ;;
+        esac
+    done
+    case "$keep" in
+        ''|*[!0-9]*) die "--keep takes a number of backups to retain" ;;
+    esac
+
+    local used_default=0
+    if [ -z "$out" ]; then
+        used_default=1
+        mkdir -p "$BACKUP_DIR" 2>/dev/null \
+            || die "cannot create $BACKUP_DIR (run as root, or set TUX_BACKUP_DIR)"
+        # Root only.  Every file in here contains the policy signing key and the
+        # database password.  The files themselves are 0600, so the contents
+        # were never exposed, but a directory anyone can list is not what the
+        # rest of this design assumes: the console deliberately learns about
+        # backups from a status file precisely so that it never needs access
+        # here, and leaving the door open makes that indirection pointless.
+        chmod 0700 "$BACKUP_DIR" 2>/dev/null || :
+        out="$BACKUP_DIR/$(date +%Y-%m-%d-%H%M%S).backup"
+    fi
+
+    local stage
+    stage="$(mktemp -d)" || die "cannot create a working directory"
+    trap 'rm -rf "$stage"' RETURN
+
+    info "Backing up $DB_NAME..."
+    if ! PGPASSWORD="$DB_PASS" pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" \
+            --format=custom --file="$stage/database.dump" "$DB_NAME" 2>"$stage/pg_dump.err"; then
+        echo "--- pg_dump said ---" >&2; cat "$stage/pg_dump.err" >&2
+        die "the database dump failed; nothing was written"
+    fi
+
+    # The signing key.  See the header: omitting it produces a backup that looks
+    # fine and silently strands every enrolled computer.
+    if [ -f "$(conf_path "$SIGNING_KEY")" ]; then
+        cp "$(conf_path "$SIGNING_KEY")" "$stage/policy-signing.key"
+    else
+        echo "WARNING: $(conf_path "$SIGNING_KEY") not found." >&2
+        echo "         Restoring this backup will require every computer to re-enroll." >&2
+    fi
+
+    # The Kerberos realm, when this server runs one.
+    #
+    # Both halves or neither.  The database is encrypted with the master key
+    # that lives in the stash file, so a backup with the database and no stash
+    # restores to something nobody can open -- which is worse than an obviously
+    # absent backup, because it looks like protection.
+    if [ -d /var/kerberos/krb5kdc ] && [ -n "$(ls /var/kerberos/krb5kdc/principal* 2>/dev/null)" ]; then
+        mkdir -p "$stage/kerberos"
+        # kdb5_util dump produces a portable text dump that restores into a
+        # fresh realm; the raw database files are format- and version-specific.
+        if kdb5_util dump "$stage/kerberos/principals.dump" 2>"$stage/kerberos/dump.err"; then
+            :
+        else
+            echo "WARNING: the Kerberos database could not be dumped." >&2
+            echo "         See $stage/kerberos/dump.err" >&2
+        fi
+        # The stash, the configuration, and the ACL.  Copied rather than dumped
+        # because they are small and because a realm restored without its stash
+        # cannot start unattended.
+        cp -a /var/kerberos/krb5kdc/.k5.* "$stage/kerberos/" 2>/dev/null || \
+            echo "WARNING: no Kerberos master key stash found; a restored realm will not start." >&2
+        cp -a /var/kerberos/krb5kdc/kdc.conf "$stage/kerberos/" 2>/dev/null || true
+        cp -a /var/kerberos/krb5kdc/kadm5.acl "$stage/kerberos/" 2>/dev/null || true
+        cp -a /etc/krb5.conf "$stage/kerberos/krb5.conf" 2>/dev/null || true
+    fi
+
+    [ -f "$INI" ] && cp "$INI" "$stage/application.ini"
+    local tls; tls="$(ini_get TlsCertificateFile || true)"
+    if [ -n "$tls" ] && [ -f "$(conf_path "$tls")" ]; then
+        cp "$(conf_path "$tls")" "$stage/tls-certificate.pem"
+    fi
+
+    # A manifest, so a human opening this file later can tell what it is and
+    # whether it is complete without restoring it to find out.
+    {
+        echo "format: tuxdom-backup-1"
+        echo "created: $(date -Is)"
+        echo "host: $(uname -n)"
+        echo "database: $DB_NAME"
+        echo "schema_version: $(psql_q "select setting_value from system_setting where setting_key='schema_version'")"
+        echo "policy_version: $(psql_q "select setting_value from system_setting where setting_key='policy_version'")"
+        if [ -f "$stage/kerberos/principals.dump" ]; then
+            echo "kerberos: included ($(grep -c "^princ" "$stage/kerberos/principals.dump" 2>/dev/null || echo 0) principals)"
+            ls "$stage"/kerberos/.k5.* >/dev/null 2>&1 \
+                && echo "kerberos_master_key: included" \
+                || echo "kerberos_master_key: MISSING -- a restore will not start"
+        else
+            echo "kerberos: none on this server"
+        fi
+        echo "users: $(psql_q "select count(*) from sd_user")"
+        echo "groups: $(psql_q "select count(*) from sd_group where is_private = false")"
+        echo "computers: $(psql_q "select count(*) from computer")"
+        echo "access_rules: $(psql_q "select count(*) from access_rule")"
+        echo "signing_key_included: $([ -f "$stage/policy-signing.key" ] && echo yes || echo NO)"
+    } > "$stage/manifest.txt"
+
+    # Working files must not travel in the archive.  pg_dump.err in particular
+    # can contain connection details, and it means nothing to whoever opens the
+    # backup later.
+    rm -f "$stage/pg_dump.err" "$stage/restore.err"
+
+    umask 077
+    tar -czf "$out" -C "$stage" . || die "could not write $out"
+    chmod 0600 "$out"
+
+    # Leave a status file the console can read.
+    #
+    # The console runs as tuxdom and must not be able to read
+    # $BACKUP_DIR: it is owned by root and every file in it contains the policy
+    # signing key and the database password.  But "when did this server last
+    # back up" is exactly the kind of thing that should be visible on a
+    # dashboard rather than discovered on the day it matters, so write the
+    # answer -- and only the answer -- where the console can see it.
+    if [ -d "$STATE_DIR" ]; then
+        local sz; sz="$(stat -c %s "$out" 2>/dev/null || echo 0)"
+        cat > "$STATE_DIR/last-backup.json" <<EOF
+{
+  "when": "$(date -Is)",
+  "epoch": $(date +%s),
+  "path": "$out",
+  "sizeBytes": $sz,
+  "signingKeyIncluded": $([ -f "$stage/policy-signing.key" ] && echo true || echo false)
+}
+EOF
+        chmod 0644 "$STATE_DIR/last-backup.json" 2>/dev/null || :
+        chown tuxdom:tuxdom "$STATE_DIR/last-backup.json" 2>/dev/null || :
+    fi
+
+    info ""
+    info "Backup created:"
+    info "    $out"
+    info ""
+    sed 's/^/    /' "$stage/manifest.txt"
+    info ""
+    # The file contains private keys and a database password.  Say so plainly
+    # rather than assuming the operator infers it.
+    info "This file contains private keys and database credentials."
+    info "Store it somewhere at least as protected as the server itself."
+
+    # Retention.  Only ever applied to the default directory and only when asked
+    # -- an operator who named an output file is managing their own copies, and
+    # deleting files in a directory they chose would be a surprising thing for a
+    # backup command to do.
+    #
+    # Newest are kept.  Deleting oldest-first is the only ordering that is safe
+    # if this is interrupted: the run leaves more backups than asked for rather
+    # than fewer.
+    if [ "$keep" -gt 0 ] && [ "$used_default" = 1 ]; then
+        local n=0 f
+        for f in $(ls -1t "$BACKUP_DIR"/*.backup 2>/dev/null); do
+            n=$((n+1))
+            if [ "$n" -gt "$keep" ]; then
+                rm -f "$f" && info "  removed old backup $(basename "$f")"
+            fi
+        done
+    fi
+}
+
+# --- restore -----------------------------------------------------------------
+
+cmd_restore() {
+    local file="${1:-}"
+    [ -n "$file" ] || die "usage: tuxdom-server restore <file>"
+    [ -f "$file" ] || die "no such backup: $file"
+    load_config
+
+    local stage
+    stage="$(mktemp -d)" || die "cannot create a working directory"
+    trap 'rm -rf "$stage"' RETURN
+
+    tar -xzf "$file" -C "$stage" || die "could not read $file (is it a tuxdom backup?)"
+    [ -f "$stage/manifest.txt" ] || die "$file has no manifest; it is not a tuxdom backup"
+    [ -f "$stage/database.dump" ] || die "$file contains no database dump"
+
+    info "About to restore:"
+    sed 's/^/    /' "$stage/manifest.txt"
+    info ""
+    info "This REPLACES the current contents of database \"$DB_NAME\"."
+    if [ "${TUX_ASSUME_YES:-}" != "yes" ]; then
+        printf "Type the database name to confirm: "
+        read -r confirm
+        [ "$confirm" = "$DB_NAME" ] || die "not confirmed; nothing was changed"
+    fi
+
+    if [ -f "$stage/policy-signing.key" ]; then
+        cp "$stage/policy-signing.key" "$(conf_path "$SIGNING_KEY")"
+        chmod 0600 "$(conf_path "$SIGNING_KEY")"
+        info "Restored the policy signing key."
+    else
+        echo "WARNING: this backup has no policy signing key." >&2
+        echo "         Every enrolled computer will have to re-enroll." >&2
+    fi
+
+    info "Restoring the database..."
+    if ! PGPASSWORD="$DB_PASS" pg_restore -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" \
+            -d "$DB_NAME" --clean --if-exists --no-owner "$stage/database.dump" 2>"$stage/restore.err"; then
+        # pg_restore reports harmless "does not exist" notices for --clean on a
+        # fresh database, so only genuine errors are worth surfacing.
+        if grep -qiE "^pg_restore: error" "$stage/restore.err"; then
+            grep -iE "^pg_restore: error" "$stage/restore.err" | head -5 >&2
+            die "the restore failed"
+        fi
+    fi
+
+    # The Kerberos realm.
+    #
+    # Restored only when the backup holds BOTH the dump and the stash: a
+    # database restored without the key that decrypts it produces a realm that
+    # will not start, and doing that over a working one would be worse than
+    # doing nothing.
+    if [ -f "$stage/kerberos/principals.dump" ]; then
+        if ls "$stage"/kerberos/.k5.* >/dev/null 2>&1; then
+            info "Restoring the Kerberos realm..."
+            mkdir -p /var/kerberos/krb5kdc
+            cp -a "$stage"/kerberos/.k5.* /var/kerberos/krb5kdc/ 2>/dev/null || true
+            [ -f "$stage/kerberos/kdc.conf" ]  && cp -a "$stage/kerberos/kdc.conf"  /var/kerberos/krb5kdc/
+            [ -f "$stage/kerberos/kadm5.acl" ] && cp -a "$stage/kerberos/kadm5.acl" /var/kerberos/krb5kdc/
+            [ -f "$stage/kerberos/krb5.conf" ] && cp -a "$stage/kerberos/krb5.conf" /etc/krb5.conf
+
+            systemctl stop krb5kdc >/dev/null 2>&1 || true
+            # -f so an existing database is replaced rather than merged; a merge
+            # would leave principals from two different realms side by side.
+            if kdb5_util load -update "$stage/kerberos/principals.dump" 2>"$stage/kerberos/load.err"; then
+                # Files extracted from an archive carry the labels they had in
+                # the staging directory, not the ones the KDC is allowed to
+                # read.  Without this the database restores perfectly and the
+                # KDC refuses to start with "Permission denied while
+                # initializing krb5", which names neither SELinux nor the file.
+                if command -v restorecon >/dev/null 2>&1; then
+                    # -F, not just -R.  Plain restorecon fixes the type but
+                    # leaves the SELinux USER part as it was in the archive
+                    # (unconfined_u instead of system_u), and the KDC still
+                    # refuses to start -- reporting "Permission denied while
+                    # initializing krb5", which names neither SELinux nor the
+                    # file.  -F resets the whole context.
+                    restorecon -R -F /var/kerberos/krb5kdc /etc/krb5.conf >/dev/null 2>&1 || true
+                fi
+                # Report what HAPPENED, not what was attempted.  This said "the
+                # realm was restored and the KDC restarted" while the KDC was
+                # failed, because the start was written with "|| true" -- the
+                # same shape that once turned a failed rollback into a success
+                # message elsewhere in this product.
+                if systemctl start krb5kdc >/dev/null 2>&1; then
+                    info "  the realm was restored and the KDC is running"
+                else
+                    echo "WARNING: the realm was restored but the KDC did not start." >&2
+                    echo "         Run: journalctl -u krb5kdc -n 20" >&2
+                fi
+            else
+                echo "WARNING: the Kerberos database could not be loaded." >&2
+                sed -n '1,3p' "$stage/kerberos/load.err" >&2
+            fi
+        else
+            echo "WARNING: this backup has a Kerberos database but no master key stash." >&2
+            echo "         It cannot be restored; the realm was left untouched." >&2
+        fi
+    fi
+
+    info ""
+    info "Restore complete."
+    info "Restart the server so it reloads the restored configuration."
+    info "Computers will pick up their policy at their next check-in."
+}
+
+# --- status ------------------------------------------------------------------
+
+cmd_status() {
+    load_config
+    local problems=0
+    local line
+
+    printf "%-22s " "Database:"
+    if psql_q "select 1" >/dev/null 2>&1; then
+        echo "OK"
+    else
+        echo "UNREACHABLE"
+        echo "    The server cannot reach PostgreSQL at $DB_HOST:$DB_PORT as \"$DB_USER\"."
+        echo "    Managed computers keep working from their cached policy, but nobody"
+        echo "    can sign in for the first time and the console will not load."
+        echo "    Try: systemctl status postgresql"
+        problems=$((problems+1))
+    fi
+
+    printf "%-22s " "Web console:"
+    local port; port="$(ini_get ConsolePort)"; port="${port:-8001}"
+    if curl -sf -o /dev/null --max-time 5 -X POST "http://localhost:$port/rest" -d '{}' 2>/dev/null; then
+        echo "OK  (port $port)"
+    else
+        echo "NOT RESPONDING  (port $port)"
+        echo "    Try: $([ "$INSTALLED" = 1 ] && echo \"journalctl -u $SERVICE -n 50\" || echo \"tail $LOG_DIR/catalina.out\")"
+        problems=$((problems+1))
+    fi
+
+    printf "%-22s " "Policy signing key:"
+    if [ -f "$(conf_path "$SIGNING_KEY")" ]; then
+        local perm; perm="$(stat -c '%a' "$(conf_path "$SIGNING_KEY")")"
+        #  0600 is necessary and not sufficient.  A key that is 0600 but owned by
+        #  root cannot be read by the server, which runs as tuxdom -- and
+        #  that is a silent catastrophe: no policy can be signed, so no computer
+        #  can enrol or receive an update, while this line said OK.  It happened:
+        #  a backup-and-restore that ran as root left the key root-owned, the
+        #  server logged AccessDeniedException at every start, and status
+        #  reported the key healthy.  So ask the question directly, as the user
+        #  that has to answer it, rather than inferring it from owner and mode.
+        if [ "$perm" = "600" ] && [ "$INSTALLED" = 1 ] \
+           && ! runuser -u tuxdom -- test -r "$(conf_path "$SIGNING_KEY")" 2>/dev/null; then
+            echo "UNREADABLE BY THE SERVER"
+            echo "    The mode is 0600, but the tuxdom user cannot read it, so"
+            echo "    nothing can be signed and no computer can enrol or update."
+            echo "    Owner is $(stat -c '%U:%G' "$(conf_path "$SIGNING_KEY")"); it must be tuxdom."
+            echo "    Try: chown tuxdom:tuxdom $(conf_path "$SIGNING_KEY")"
+            problems=$((problems+1))
+        elif [ "$perm" = "600" ]; then
+            echo "OK"
+        else
+            echo "PERMISSIONS $perm"
+            echo "    This key signs the policy every computer obeys.  It must be 0600."
+            echo "    Try: chmod 600 $(conf_path "$SIGNING_KEY")"
+            problems=$((problems+1))
+        fi
+    else
+        echo "MISSING"
+        echo "    Without it the server cannot sign policy and no computer can be"
+        echo "    told who may log in.  Restore it from a backup -- generating a new"
+        echo "    one requires every computer to re-enroll."
+        problems=$((problems+1))
+    fi
+
+    printf "%-22s " "TLS:"
+    local tls; tls="$(ini_get TlsCertificateFile || true)"
+    if [ -n "$tls" ] && [ -f "$(conf_path "$tls")" ]; then
+        echo "OK"
+    elif [ "$(ini_get AllowInsecureEnrollment || true)" = "true" ]; then
+        echo "INSECURE ENROLLMENT ENABLED"
+        echo "    AllowInsecureEnrollment is set, so a computer joining cannot verify"
+        echo "    it is talking to this server.  Development only -- never leave this"
+        echo "    set on a real installation."
+        problems=$((problems+1))
+    else
+        echo "NOT CONFIGURED"
+        echo "    No TlsCertificateFile, so no computer can enroll."
+        problems=$((problems+1))
+    fi
+
+    # Disk space.  This server writes its own backups locally and the database
+    # grows, so "the disk filled up" is a realistic way for it to stop working
+    # -- and the failure lands on the backup, which is the one thing you need
+    # working on the day everything else is not.
+    printf "%-22s " "Disk space:"
+    local worst=0 worst_where="" worst_free="" d
+    for d in "$STATE_DIR" "$BACKUP_DIR" "$LOG_DIR"; do
+        [ -d "$d" ] || continue
+        local pct free
+        pct="$(df --output=pcent "$d" 2>/dev/null | tail -1 | tr -dc '0-9')"
+        free="$(df -h --output=avail "$d" 2>/dev/null | tail -1 | tr -d ' ')"
+        [ -z "$pct" ] && continue
+        if [ "$pct" -gt "$worst" ]; then
+            worst="$pct"; worst_where="$d"; worst_free="$free"
+        fi
+    done
+    if [ "$worst" -eq 0 ]; then
+        echo "UNKNOWN"
+    elif [ "$worst" -ge 95 ]; then
+        echo "CRITICAL  ($worst% used on $worst_where, $worst_free free)"
+        echo "    A backup needs room for a copy of the database.  At this level it"
+        echo "    will fail, and so may the server."
+        echo "    Try: ls -lt $BACKUP_DIR   and delete the oldest backups"
+        problems=$((problems+1))
+    elif [ "$worst" -ge 90 ]; then
+        echo "LOW  ($worst% used on $worst_where, $worst_free free)"
+        echo "    Backups are written here.  Free some space before it matters."
+        problems=$((problems+1))
+    else
+        echo "OK  ($worst% used, $worst_free free)"
+    fi
+
+    if psql_q "select 1" >/dev/null 2>&1; then
+        echo
+        printf "%-22s %s\n" "Server version:"  "$(server_version)"
+        printf "%-22s %s\n" "Organization:"    "$(psql_q "select name from organization order by organization_id limit 1")"
+        printf "%-22s %s\n" "Users:"           "$(psql_q "select count(*) from sd_user where enabled") active, $(psql_q "select count(*) from sd_user where not enabled") disabled"
+        printf "%-22s %s\n" "Computers:"       "$(psql_q "select count(*) from computer")"
+        printf "%-22s %s\n" "  online now:"    "$(psql_q "select count(*) from computer where enabled and last_checkin > now() - interval '10 minutes'")"
+        printf "%-22s %s\n" "  not seen 7d:"   "$(psql_q "select count(*) from computer where enabled and (last_checkin is null or last_checkin < now() - interval '7 days')")"
+        printf "%-22s %s\n" "Access rules:"    "$(psql_q "select count(*) from access_rule where enabled")"
+        printf "%-22s %s\n" "Policy version:"  "$(psql_q "select setting_value from system_setting where setting_key='policy_version'")"
+        printf "%-22s %s\n" "Schema version:"  "$(psql_q "select setting_value from system_setting where setting_key='schema_version'")"
+
+        # No access rules at all means default-deny with nothing granted: nobody
+        # can sign in anywhere.  That is a configuration an administrator can
+        # reach by deleting one rule, so it is worth saying out loud.
+        if [ "$(psql_q "select count(*) from access_rule where enabled")" = "0" ]; then
+            echo
+            echo "WARNING: there are no enabled access rules, so nobody can sign in to any"
+            echo "         computer.  Add a rule on the Access screen."
+            problems=$((problems+1))
+        fi
+    fi
+
+    echo
+    local last
+    last="$(ls -1t "$BACKUP_DIR"/*.backup 2>/dev/null | head -1)"
+    # Whether backups are scheduled at all, not just when the last one ran.  A
+    # server whose last backup was yesterday looks healthy either way; the
+    # difference is whether there will be one tomorrow.
+    printf "%-22s " "Scheduled backups:"
+    if [ "$INSTALLED" = 1 ] && systemctl is-active --quiet tuxdom-server-backup.timer 2>/dev/null; then
+        local nextrun
+        nextrun="$(systemctl show -p NextElapseUSecRealtime --value tuxdom-server-backup.timer 2>/dev/null)"
+        echo "on${nextrun:+  (next: $nextrun)}"
+    elif [ "$INSTALLED" = 1 ]; then
+        echo "OFF"
+        echo "    Nothing is backing this server up on a schedule."
+        echo "    Try: systemctl enable --now tuxdom-server-backup.timer"
+        problems=$((problems+1))
+    else
+        echo "n/a (development tree)"
+    fi
+
+    printf "%-22s " "Last backup:"
+    if [ -n "$last" ]; then
+        echo "$(basename "$last")  ($(( ( $(date +%s) - $(stat -c %Y "$last") ) / 3600 )) hours ago)"
+    else
+        echo "NONE FOUND in $BACKUP_DIR"
+        echo "    This server holds every account and the key that signs policy for"
+        echo "    every computer.  Run: tuxdom-server backup"
+        problems=$((problems+1))
+    fi
+
+    echo
+    if [ "$problems" -eq 0 ]; then
+        echo "No problems found."
+    else
+        echo "$problems item(s) need attention -- see above."
+        return 1
+    fi
+}
+
+# --- logs --------------------------------------------------------------------
+
+cmd_logs() {
+    load_config
+    local since="24 hours" user="" limit=100
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --since) since="$2"; shift 2 ;;
+            --user)  user="$2";  shift 2 ;;
+            --limit) limit="$2"; shift 2 ;;
+            *) die "unknown option: $1" ;;
+        esac
+    done
+
+    # "1h" and "7d" are what an administrator types; translate rather than
+    # making them learn PostgreSQL interval syntax.
+    case "$since" in
+        *h) since="${since%h} hours" ;;
+        *d) since="${since%d} days" ;;
+        *m) since="${since%m} minutes" ;;
+    esac
+
+    local where="ts > now() - interval '$since'"
+    [ -n "$user" ] && where="$where and (actor_id = '$user' or target_id = '$user')"
+
+    psql_q "select to_char(ts,'YYYY-MM-DD HH24:MI:SS') || '  ' ||
+                   rpad(event_type, 22) || '  ' ||
+                   rpad(coalesce(actor_id,'-'), 16) || '  ' ||
+                   rpad(coalesce(target_id,'-'), 16) || '  ' ||
+                   rpad(result, 8) || '  ' ||
+                   coalesce(detail,'')
+              from audit_event where $where order by ts desc limit $limit" \
+        || die "could not read the audit log"
+}
+
+# --- upgrade -----------------------------------------------------------------
+#
+# Product plan section 21 specifies seven steps: back up critical data, validate
+# current state, apply schema migrations, install new software, restart
+# services, verify health, report success or clearly report failure.
+#
+# Without this command an upgrade is "dnf upgrade", which does three of them --
+# the server migrates its own schema at startup and %post redeploys and restarts
+# -- and none of the backup, validation or verification.  "Back up first" then
+# lives in the administrator guide, where it is followed until the day it is not.
+#
+# THE RE-EXEC
+#
+# dnf replaces this very script while bash is still reading it.  bash reads a
+# script incrementally, by byte offset, so a file replaced underneath a running
+# shell continues at the old offset in the new file and executes whatever
+# happens to be there.  Before touching the package manager we therefore copy
+# ourselves somewhere dnf will not look and hand over to the copy.
+#
+# Do not "simplify" this away.  It looks redundant and is not.
+
+cmd_upgrade() {
+    [ "$INSTALLED" = 1 ] || die "upgrade is for an installed server; a development tree is upgraded with git"
+    [ "$(id -u)" -eq 0 ] || die "upgrade must be run as root"
+
+    local do_backup=1 pkg="" reexeced=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --no-backup)   do_backup=0; shift ;;
+            --to)          pkg="$2"; shift 2 ;;
+            --reexeced)    reexeced=1; shift ;;   # internal
+            *) die "unknown option: $1" ;;
+        esac
+    done
+
+    if [ "$reexeced" != 1 ]; then
+        local safe
+        safe="$(mktemp -d /tmp/sd-upgrade.XXXXXX)" || die "cannot create a working directory"
+        cp "$SELF" "$safe/tuxdom-server" || die "cannot copy myself to $safe"
+        chmod 0755 "$safe/tuxdom-server"
+        # exec, not call: this process must stop reading the file dnf is about
+        # to replace.  The copy cleans the directory up when it finishes.
+        TUX_UPGRADE_TMPDIR="$safe" exec "$safe/tuxdom-server" upgrade --reexeced \
+            $([ "$do_backup" = 0 ] && echo --no-backup) \
+            $([ -n "$pkg" ] && echo --to "$pkg")
+    fi
+    # From here on we are the copy in /tmp.
+    trap '[ -n "${TUX_UPGRADE_TMPDIR:-}" ] && rm -rf "$TUX_UPGRADE_TMPDIR"' EXIT
+
+    local before_version before_schema
+    before_version="$(server_version)"
+
+    echo "Upgrading the tuxdom server."
+    echo "  currently installed: $before_version"
+    echo
+
+    # --- 2. validate ------------------------------------------------------
+    # Before anything is changed, so a machine that cannot be upgraded safely
+    # is left exactly as it was.
+    echo "Checking the current state..."
+    load_config
+    if ! psql_q "select 1" >/dev/null 2>&1; then
+        die "the database is unreachable, so the schema cannot be migrated and a
+backup cannot be taken.  Fix that first:  tuxdom-server status"
+    fi
+    before_schema="$(psql_q "select setting_value from system_setting where setting_key='schema_version'")"
+    echo "  database:       reachable, schema version ${before_schema:-unknown}"
+
+    local pct
+    pct="$(df --output=pcent "$BACKUP_DIR" 2>/dev/null || df --output=pcent /var 2>/dev/null)"
+    pct="$(printf '%s' "$pct" | tail -1 | tr -dc '0-9')"
+    if [ -n "$pct" ] && [ "$pct" -ge 95 ]; then
+        die "only $((100 - pct))% of the disk holding $BACKUP_DIR is free.  The backup
+this upgrade starts with would fail.  Free some space and try again."
+    fi
+    echo "  disk space:     ok"
+
+    if [ -n "$pkg" ] && [ ! -f "$pkg" ]; then
+        die "no such package file: $pkg"
+    fi
+
+    # --- 1. back up -------------------------------------------------------
+    local backup_file=""
+    if [ "$do_backup" = 1 ]; then
+        echo
+        echo "Backing up before changing anything..."
+        local out
+        out="$(cmd_backup 2>&1)" || { echo "$out" >&2; die "the backup failed; nothing has been changed"; }
+        backup_file="$(printf '%s' "$out" | sed -n 's/^ *\(\/.*\.backup\)$/\1/p' | head -1)"
+        printf '%s\n' "$out" | sed -n '/^Backup created/,/^$/p' | sed 's/^/  /'
+    else
+        echo
+        echo "Skipping the backup (--no-backup)."
+    fi
+
+    # --- 3, 4. install and restart ---------------------------------------
+    echo
+    echo "Installing the new version..."
+    local rc=0
+    if [ -n "$pkg" ]; then
+        if command -v dnf >/dev/null 2>&1; then
+            dnf install -y -q "$pkg" || rc=$?
+        else
+            apt-get install -y -qq "$pkg" || rc=$?
+        fi
+    else
+        if command -v dnf >/dev/null 2>&1; then
+            dnf upgrade -y -q tuxdom-server || rc=$?
+        else
+            apt-get install -y -qq --only-upgrade tuxdom-server || rc=$?
+        fi
+    fi
+    if [ "$rc" -ne 0 ]; then
+        echo >&2
+        echo "The package did not install.  The server has not been changed." >&2
+        [ -n "$backup_file" ] && echo "A backup was taken first: $backup_file" >&2
+        exit 1
+    fi
+
+    # The package's own scriptlet stops the service, replaces the application and
+    # starts it again.  Do not restart it here as well: two restarts in flight
+    # during a 60 MB redeployment is how one of them reads a half-written file.
+    # Only step in if the package left it stopped when it should be running.
+    if systemctl is-enabled --quiet "$SERVICE" 2>/dev/null \
+       && ! systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+        systemctl start "$SERVICE" >/dev/null 2>&1 || true
+    fi
+
+    # --- 5, 6. verify health and report ----------------------------------
+    echo
+    echo "Waiting for the server..."
+    local i ready=0
+    for i in $(seq 1 60); do
+        if curl -sf -o /dev/null --max-time 3 -X POST "http://127.0.0.1:8001/rest" -d '{}' 2>/dev/null; then
+            ready=1; break
+        fi
+        sleep 2
+    done
+
+    local after_version after_schema
+    after_version="$(server_version)"
+    after_schema="$(psql_q "select setting_value from system_setting where setting_key='schema_version'" 2>/dev/null)"
+
+    echo
+    if [ "$ready" != 1 ]; then
+        echo "The new version is installed but the server is not answering." >&2
+        echo "  was: $before_version    now: $after_version" >&2
+        echo >&2
+        echo "  journalctl -u $SERVICE -n 50" >&2
+        echo "  tuxdom-server status" >&2
+        if [ -n "$backup_file" ]; then
+            echo >&2
+            echo "  To go back:  tuxdom-server restore $backup_file" >&2
+        fi
+        exit 1
+    fi
+
+    echo "  Upgrade complete."
+    echo
+    echo "    version:        $before_version  ->  $after_version"
+    if [ "${before_schema:-}" != "${after_schema:-}" ]; then
+        echo "    database:       migrated, schema ${before_schema:-?} -> ${after_schema:-?}"
+    else
+        echo "    database:       schema ${after_schema:-?}, no migration needed"
+    fi
+    [ -n "$backup_file" ] && echo "    backup:         $backup_file"
+    echo
+    cmd_status | sed 's/^/    /'
+}
+
+# --- setup -------------------------------------------------------------------
+#
+# Product plan section 1: "Install the central server with one command", and the
+# administrator "should not have to configure ... databases, or configuration
+# files manually".  This is that command.  It creates the database role and
+# database, generates every secret, writes the configuration, generates a
+# certificate, starts the server, and prints the URL and the first password.
+#
+# It is deliberately NOT run from the package's %post.  Creating databases and
+# generating keys behind an administrator's back during "dnf install" is
+# surprising, and it would also fail on the perfectly ordinary machine whose
+# PostgreSQL lives somewhere else -- turning a package install into an error
+# about a database nobody asked it to touch.
+
+# Get PostgreSQL running, whichever distribution's idea of PostgreSQL this is.
+#
+# The two differ in exactly one place -- who creates the first cluster -- and
+# they are told apart by which tool is installed rather than by reading
+# /etc/os-release, for the same reason tuxdom-pam-wire does: a derivative
+# distribution then works without being named here.
+#
+#   Debian/Ubuntu  postgresql-common owns clusters (pg_lsclusters,
+#                  pg_createcluster).  Installing the server package usually
+#                  creates "main" already, so there is normally nothing to do.
+#   Fedora/RHEL    the data directory is initialized once with
+#                  postgresql-setup --initdb, and the unit will not start
+#                  until it exists.
+ensure_postgres_running() {
+    systemctl is-active --quiet postgresql 2>/dev/null && return 0
+
+    if command -v pg_lsclusters >/dev/null 2>&1; then
+        if [ -z "$(pg_lsclusters --no-header 2>/dev/null)" ]; then
+            local ver
+            ver="$(ls -1 /usr/lib/postgresql 2>/dev/null | sort -V | tail -1)"
+            [ -n "$ver" ] || die "PostgreSQL is not installed on this machine.
+Install it and run setup again:  apt install postgresql"
+            info "  Creating the PostgreSQL cluster."
+            pg_createcluster "$ver" main >/dev/null 2>&1 \
+                || die "pg_createcluster $ver main failed"
+        fi
+    elif command -v postgresql-setup >/dev/null 2>&1; then
+        if [ ! -s /var/lib/pgsql/data/PG_VERSION ]; then
+            info "  Initializing the PostgreSQL data directory."
+            postgresql-setup --initdb >/dev/null 2>&1 \
+                || die "postgresql-setup --initdb failed; see /var/lib/pgsql/initdb_postgresql.log"
+        fi
+    else
+        die "PostgreSQL is not installed on this machine.  Install it and run
+setup again:   dnf install postgresql-server     (Fedora)
+               apt install postgresql            (Debian/Ubuntu)"
+    fi
+
+    info "  Starting PostgreSQL."
+    systemctl enable --now postgresql >/dev/null 2>&1 \
+        || die "could not start PostgreSQL.  Try: systemctl status postgresql"
+}
+
+setup_random() {   # setup_random <bytes>
+    # Alphanumeric only: this password travels through an ini file, a JDBC URL,
+    # and a psql command line, and every punctuation class is special to at
+    # least one of them.  Length carries the entropy instead.
+    LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-32}"
+}
+
+cmd_setup() {
+    [ "$INSTALLED" = 1 ] || die "setup is for an installed server; a development tree is configured by application.ini"
+    [ "$(id -u)" -eq 0 ] || die "setup must be run as root"
+
+    local db_name="tuxdom" db_user="tuxdom"
+    local db_host="localhost" db_port="5432"
+    local org="My Organization" admin_user="admin"
+    local tux_hostname=""
+    local force=0
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --organization) org="$2"; shift 2 ;;
+            --admin)        admin_user="$2"; shift 2 ;;
+            --db-host)      db_host="$2"; shift 2 ;;
+            --db-port)      db_port="$2"; shift 2 ;;
+            --db-name)      db_name="$2"; shift 2 ;;
+            --db-user)      db_user="$2"; shift 2 ;;
+            --force)        force=1; shift ;;
+            *) die "unknown option: $1" ;;
+        esac
+    done
+
+    if [ -f "$CONFIG_ETC" ] && [ "$force" != 1 ]; then
+        die "this server is already set up ($CONFIG_ETC exists).
+Re-running setup would generate a new database password and a new signing key,
+and a new signing key means every enrolled computer must re-enroll.  If that is
+genuinely what you want, pass --force."
+    fi
+
+    command -v psql >/dev/null 2>&1 || die "psql not found; install postgresql"
+    command -v openssl >/dev/null 2>&1 || die "openssl not found"
+
+    # --- database ---------------------------------------------------------
+    local db_pass; db_pass="$(setup_random 32)"
+
+    info "Creating the database..."
+    if [ "$db_host" = "localhost" ] || [ "$db_host" = "127.0.0.1" ]; then
+        ensure_postgres_running
+        # Idempotent: an existing role has its password reset to the one this
+        # run generated, so the configuration written below is always correct.
+        sudo -u postgres psql -v ON_ERROR_STOP=1 -q <<SQL || die "could not create the database role"
+DO \$\$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '$db_user') THEN
+        CREATE ROLE $db_user LOGIN;
+    END IF;
+END \$\$;
+ALTER ROLE $db_user WITH PASSWORD '$db_pass';
+SQL
+        if ! sudo -u postgres psql -tAc "select 1 from pg_database where datname='$db_name'" | grep -q 1; then
+            sudo -u postgres createdb -O "$db_user" "$db_name" || die "could not create database $db_name"
+        fi
+
+        # PostgreSQL ships with "ident" authentication for TCP connections, so
+        # a password login fails even though the role and password are correct.
+        # The fix is two lines in pg_hba.conf, and they are added ahead of the
+        # defaults rather than replacing them: this grants password access to
+        # exactly one role, in exactly one database, from loopback only.
+        # Rewriting the shipped rules would change how every other database on
+        # this server authenticates, which is not something installing an
+        # unrelated application should do.
+        local hba
+        hba="$(sudo -u postgres psql -tAc 'show hba_file' 2>/dev/null)"
+        if [ -n "$hba" ] && [ -f "$hba" ]; then
+            if ! grep -q "tuxdom managed" "$hba"; then
+                info "  Allowing password authentication for $db_user on loopback."
+                local tmp; tmp="$(mktemp)"
+                {
+                    echo "# tuxdom managed -- password access for this application only."
+                    echo "host    $db_name    $db_user    127.0.0.1/32    scram-sha-256"
+                    echo "host    $db_name    $db_user    ::1/128         scram-sha-256"
+                    echo ""
+                    cat "$hba"
+                } > "$tmp"
+                cat "$tmp" > "$hba"
+                rm -f "$tmp"
+                systemctl reload postgresql >/dev/null 2>&1 \
+                    || systemctl restart postgresql >/dev/null 2>&1 \
+                    || die "could not reload PostgreSQL after editing $hba"
+                sleep 1
+            fi
+        fi
+    else
+        die "a remote database ($db_host) must be created by hand.  Create a role and
+database, then write $CONFIG_ETC yourself using
+$SHARE_DIR/server.ini.template as the starting point."
+    fi
+
+    # --- schema -----------------------------------------------------------
+    #
+    # Only ever applied to an empty database.  schema.sql creates tables
+    # outright, so running it against a populated database fails on the first
+    # one that already exists -- and it must not be made to "succeed" there
+    # either, because upgrading an existing schema is the migrator's job and it
+    # runs inside the server at every start.  So: create it if it is not there,
+    # and otherwise leave it entirely alone.
+    if PGPASSWORD="$db_pass" psql -h "$db_host" -p "$db_port" -U "$db_user" -d "$db_name" \
+            -tAc "select to_regclass('public.organization')" 2>/dev/null | grep -q organization; then
+        info "Schema already present; leaving it to the server's own migrations."
+    else
+        info "Applying the schema..."
+        PGPASSWORD="$db_pass" psql -h "$db_host" -p "$db_port" -U "$db_user" -d "$db_name" \
+            -v ON_ERROR_STOP=1 -q -f "$SHARE_DIR/schema.sql" \
+            || die "the schema could not be applied"
+    fi
+
+    # --- TLS --------------------------------------------------------------
+    # Self-signed on purpose.  Enrollment authenticates this certificate with an
+    # HMAC keyed by the enrollment code, so a certificate authority would prove
+    # the same thing at the cost of a renewal process that can fail.
+    info "Generating the server certificate..."
+    mkdir -p "$STATE_DIR/tls"
+    local cn; cn="${tux_hostname:-$(hostname -f 2>/dev/null || hostname)}"
+
+    # Every name and address this server might be reached by has to be in the
+    # certificate, because after enrolling, an agent pins this certificate and
+    # verifies the hostname against it on every request.  A certificate naming
+    # only the FQDN works until the first administrator types an IP address into
+    # "tuxdom join", at which point that computer enrolls successfully
+    # and then fails every check-in afterwards -- the enrollment handshake does
+    # not check the hostname, but the pinned connection that follows does.
+    local sans="DNS:$cn,DNS:localhost,IP:127.0.0.1"
+    local short; short="$(hostname -s 2>/dev/null || true)"
+    [ -n "$short" ] && [ "$short" != "$cn" ] && sans="$sans,DNS:$short"
+    local ip
+    for ip in $(hostname -I 2>/dev/null); do
+        case "$ip" in
+            127.*|::1) continue ;;
+        esac
+        sans="$sans,IP:$ip"
+    done
+
+    openssl req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes \
+        -keyout "$STATE_DIR/tls/server.key" -out "$STATE_DIR/tls/server.crt" \
+        -subj "/CN=$cn" -addext "subjectAltName=$sans" \
+        >/dev/null 2>&1 || die "could not generate a certificate"
+    info "  Certificate names: $sans"
+    chmod 0640 "$STATE_DIR/tls/server.key"
+    chmod 0644 "$STATE_DIR/tls/server.crt"
+    chown -R root:tuxdom "$STATE_DIR/tls"
+
+    # --- configuration ----------------------------------------------------
+    info "Writing $CONFIG_ETC..."
+    mkdir -p "$(dirname "$CONFIG_ETC")"
+    sed -e "s|@DB_HOST@|$db_host|g" -e "s|@DB_PORT@|$db_port|g" \
+        -e "s|@DB_NAME@|$db_name|g" -e "s|@DB_USER@|$db_user|g" \
+        -e "s|@DB_PASSWORD@|$db_pass|g" \
+        -e "s|@ORGANIZATION@|$org|g" -e "s|@ADMIN_USER@|$admin_user|g" \
+        "$SHARE_DIR/server.ini.template" > "$CONFIG_ETC" \
+        || die "could not write $CONFIG_ETC"
+    chown root:tuxdom "$CONFIG_ETC"
+    chmod 0640 "$CONFIG_ETC"
+
+    # Read the password back out of the file we just wrote and prove it works,
+    # rather than trusting that what was written is what will be read.  These
+    # are not the same thing: an ini value is subject to quoting and comment
+    # rules, and getting one wrong produces a server that starts, deploys, and
+    # then reports that it cannot reach a database which is in fact running and
+    # correctly configured.  Ten seconds here beats that diagnosis.
+    local written_pw
+    written_pw="$(ini_get DatabasePassword)"
+    if ! PGPASSWORD="$written_pw" psql -h "$db_host" -p "$db_port" -U "$db_user" \
+            -d "$db_name" -tAc "select 1" >/dev/null 2>&1; then
+        die "wrote $CONFIG_ETC, but the database password read back from it does not work.
+This is a bug in setup rather than something you have configured wrongly.
+The database itself is fine; the credential in the file is not what was set."
+    fi
+
+    chown -R tuxdom:tuxdom "$STATE_DIR" "$LOG_DIR" 2>/dev/null || true
+
+    # --- start ------------------------------------------------------------
+    info "Starting the server..."
+    systemctl enable --now "$SERVICE" >/dev/null 2>&1 || die "could not start $SERVICE"
+
+    # Scheduled backups are turned on here rather than by the package, for the
+    # same reason nothing else is: installing a package should not start doing
+    # things to a machine.  By the time setup runs there is a database worth
+    # backing up and an administrator who asked for it.
+    if systemctl list-unit-files tuxdom-server-backup.timer >/dev/null 2>&1; then
+        systemctl enable --now tuxdom-server-backup.timer >/dev/null 2>&1 \
+            && info "  Nightly backups enabled." \
+            || info "  Could not enable the nightly backup timer; run backups yourself."
+    fi
+
+    # The first start generates the signing key and the administrator password,
+    # so wait for it rather than printing instructions that are not true yet.
+    local i ready=0
+    for i in $(seq 1 60); do
+        if curl -sf -o /dev/null --max-time 3 -X POST "http://127.0.0.1:8001/rest" -d '{}' 2>/dev/null; then
+            ready=1; break
+        fi
+        sleep 2
+    done
+
+    if [ "$ready" != 1 ]; then
+        echo ""
+        echo "The server did not answer within two minutes."
+        echo "Everything up to starting it succeeded, so this is a startup problem:"
+        echo "    journalctl -u $SERVICE -n 50"
+        echo "    tuxdom-server status"
+        exit 1
+    fi
+
+    local pw_file="$STATE_DIR/first-admin-password.txt"
+    local pw=""
+    [ -f "$pw_file" ] && pw="$(sed -n 's/^Password: //p' "$pw_file")"
+
+    echo ""
+    echo "  The tuxdom server is running."
+    echo ""
+    echo "    Console:      https://$cn:8443/"
+    echo "    Organization: $org"
+    if [ -n "$pw" ]; then
+        echo "    Sign in as:   $admin_user"
+        echo "    Password:     $pw"
+        echo ""
+        echo "  That password is also in $pw_file (mode 0600)."
+        echo "  Change it after signing in, then delete that file."
+    else
+        echo "    Sign in as:   $admin_user"
+        echo "    Password:     see $pw_file"
+    fi
+    echo ""
+    echo "  The certificate is self-signed, so a browser will warn once.  That is"
+    echo "  expected and does not affect joining computers: enrollment proves the"
+    echo "  certificate cryptographically using the enrollment code."
+    echo ""
+    echo "  Next:  add a computer in the console, then on that computer run"
+    echo "         tuxdom join https://$cn:8443"
+    echo ""
+}
+
+# --- dispatch ----------------------------------------------------------------
+
+case "${1:-}" in
+    setup)   shift; cmd_setup "$@" ;;
+    upgrade) shift; cmd_upgrade "$@" ;;
+    backup)  shift; cmd_backup "$@" ;;
+    restore) shift; cmd_restore "$@" ;;
+    status)  shift; cmd_status "$@" ;;
+    logs)    shift; cmd_logs "$@" ;;
+    *)
+        echo "Usage:"
+        echo "  tuxdom-server setup [--organization NAME] [--admin USER]"
+        echo "                                            create the database and start the server"
+        echo "  tuxdom-server upgrade              back up, upgrade, and verify"
+        echo "  tuxdom-server backup [file]        back up everything needed to rebuild"
+        echo "  tuxdom-server restore <file>       restore from a backup"
+        echo "  tuxdom-server status               is this server healthy?"
+        echo "  tuxdom-server logs [--since 1h] [--user NAME]"
+        echo ""
+        exit 1 ;;
+esac

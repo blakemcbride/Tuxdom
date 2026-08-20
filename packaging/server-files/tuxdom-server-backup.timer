@@ -1,0 +1,18 @@
+[Unit]
+Description=Daily Tuxdom backup
+Documentation=man:tuxdom-server(8)
+
+[Timer]
+OnCalendar=daily
+
+# Persistent so a machine that was switched off overnight backs up when it comes
+# back, rather than silently skipping the day.  This is the whole reason to use a
+# timer rather than cron for something whose value is that it always happened.
+Persistent=true
+
+# An hour of jitter.  Several servers installed from the same image would
+# otherwise all dump their databases at exactly midnight.
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

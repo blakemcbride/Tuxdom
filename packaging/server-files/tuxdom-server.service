@@ -1,0 +1,60 @@
+[Unit]
+Description=Tuxdom central server
+Documentation=man:tuxdom-server(8)
+# PostgreSQL is Wants= rather than Requires= on purpose.  The database is
+# usually on this machine but does not have to be, and a server that refuses to
+# start because a local postgresql unit is absent would be wrong on every
+# deployment that uses a remote database.  Kiss already fails the deployment
+# with a readable banner when it cannot reach the database.
+After=network-online.target postgresql.service
+Wants=network-online.target
+After=postgresql.service
+
+[Service]
+Type=simple
+User=tuxdom
+Group=tuxdom
+
+# CATALINA_HOME is the package's read-only Tomcat; CATALINA_BASE is this
+# instance's writable state.  Keeping them apart is what lets an upgrade replace
+# the whole of Tomcat without touching configuration, logs, or the deployed
+# application's working directories.
+Environment=CATALINA_HOME=/usr/share/tuxdom-server/tomcat
+Environment=CATALINA_BASE=/var/lib/tuxdom-server/tomcat
+Environment=CATALINA_PID=/run/tuxdom-server/tomcat.pid
+Environment=TUXDOM_CONFIG=/etc/tuxdom/server.ini
+EnvironmentFile=-/etc/sysconfig/tuxdom-server
+
+ExecStart=/usr/share/tuxdom-server/tomcat/bin/catalina.sh run
+ExecStop=/usr/share/tuxdom-server/tomcat/bin/catalina.sh stop 30
+
+Restart=on-failure
+RestartSec=10s
+RuntimeDirectory=tuxdom-server
+RuntimeDirectoryMode=0750
+
+# The server holds the policy signing key, which is the single secret that
+# converts a compromise here into root on every managed computer.  It needs to
+# read its own configuration and write its own state, and nothing else.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+#  /run/tuxdom-kerberos holds the socket for privileged Kerberos work.
+#  ProtectSystem=strict makes the filesystem read-only for this service, and
+#  CONNECTING to a unix socket needs write permission on it.  That one path is
+#  opened and nothing else -- the alternative, relaxing NoNewPrivileges so the
+#  application could sudo, would give it a route to root rather than a route to
+#  one socket.
+ReadWritePaths=/var/lib/tuxdom-server /var/log/tuxdom-server /run/tuxdom-kerberos
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+# The console listens on 8001 by default, which needs no privileged port.  A
+# deployment that fronts this with a reverse proxy for 443 keeps it that way.
+
+[Install]
+WantedBy=multi-user.target

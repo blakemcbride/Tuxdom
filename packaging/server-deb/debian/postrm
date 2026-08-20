@@ -1,0 +1,27 @@
+#!/bin/sh
+set -e
+
+STATE=/var/lib/tuxdom-server
+
+case "$1" in
+    remove)
+        rm -rf "$STATE/tomcat/webapps/ROOT" "$STATE/tomcat/webapps/ROOT.war"
+        rm -rf "$STATE/tomcat/work"/* "$STATE/tomcat/temp"/* 2>/dev/null || true
+        # The configuration, the database and above all the policy signing key
+        # are left alone.  Deleting the signing key would force every enrolled
+        # computer in the organization to re-enroll, which is not something
+        # "apt remove" should be able to do.
+        echo "tuxdom-server: $STATE has been left in place."
+        echo "  It holds the policy signing key.  Deleting it means every enrolled"
+        echo "  computer must re-enroll."
+        ;;
+    purge)
+        # Even purge keeps the signing key: say where it is instead.
+        echo "tuxdom-server: $STATE and /etc/tuxdom were NOT removed."
+        echo "  They hold the policy signing key and the database credentials."
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

@@ -1,0 +1,24 @@
+#!/bin/sh
+#
+# A package removal must not leave the machine wired to modules that are about
+# to disappear.  Unwire first; both steps are no-ops on a computer that never
+# joined.
+#
+# This runs before the files are removed, which is the only time the tools that
+# know how to undo the wiring still exist.
+set -e
+
+case "$1" in
+    remove|deconfigure)
+        if [ -x /usr/bin/tuxdom ] && [ -f /etc/tuxdom/agent.conf ]; then
+            /usr/bin/tuxdom leave >/dev/null 2>&1 || true
+        fi
+        if [ -x /usr/libexec/tuxdom/tuxdom-pam-wire ]; then
+            /usr/libexec/tuxdom/tuxdom-pam-wire disable >/dev/null 2>&1 || true
+        fi
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

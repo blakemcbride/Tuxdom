@@ -1,0 +1,97 @@
+<div>
+    <div class="tux-h1">Computers</div>
+    <div class="tux-sub">Computers that have joined this organization.</div>
+
+    <div class="tux-toolbar">
+        <text-input id="c-search" placeholder="Search hostname, OS, address" style="width: 260px;"></text-input>
+        <push-button id="c-add">Add computer</push-button>
+        <push-button id="c-open" disabled>Open</push-button>
+        <push-button id="c-disable" disabled>Disable</push-button>
+        <push-button id="c-enable" disabled>Enable</push-button>
+        <push-button id="c-remove" disabled>Remove</push-button>
+        <push-button id="c-codes">Pending codes</push-button>
+        <div class="tux-spacer"></div>
+        <span class="tux-muted" id="c-count"></span>
+    </div>
+
+    <div id="c-grid" class="tux-grid"></div>
+
+    <!-- ---------------------------------------------------- enrollment -- -->
+    <popup id="c-code-popup" width="500px" height="360px">
+        <popup-title>Add a computer</popup-title>
+        <popup-body style="padding: 16px 20px;">
+            <div class="tux-sub">On the computer you want to join, run:</div>
+            <div class="tux-card" style="font-family: ui-monospace, monospace; font-size: 13px;">
+                sudo dnf install tuxdom-client<br>
+                sudo tuxdom join <span id="cc-server">this-server</span>
+            </div>
+            <div class="tux-sub">and enter this code when asked:</div>
+            <div class="tux-card" style="text-align:center; font-family: ui-monospace, monospace;
+                                        font-size: 26px; letter-spacing: 2px;" id="cc-code">&nbsp;</div>
+            <div class="tux-muted" style="font-size:12px;" id="cc-expires"></div>
+            <div class="tux-muted" style="font-size:12px; margin-top:6px;">
+                The computer appears here by itself once it joins.
+            </div>
+            <div style="text-align:right; margin-top:14px;">
+                <push-button id="cc-close">Done</push-button>
+            </div>
+        </popup-body>
+    </popup>
+
+    <!-- -------------------------------------------------- pending codes -- -->
+    <popup id="c-codes-popup" width="560px" height="420px">
+        <popup-title>Pending enrollment codes</popup-title>
+        <popup-body style="padding: 16px 20px;">
+            <div class="tux-sub">
+                Codes that have been issued but not yet used. The codes themselves are
+                stored only as hashes and cannot be shown again.
+            </div>
+            <div id="pc-list"></div>
+            <div style="text-align:right; margin-top:14px;">
+                <push-button id="pc-close">Close</push-button>
+            </div>
+        </popup-body>
+    </popup>
+
+    <!-- -------------------------------------------------------- detail -- -->
+    <popup id="c-detail-popup" width="660px" height="620px">
+        <popup-title>Computer</popup-title>
+        <popup-body style="padding: 16px 20px;">
+            <div class="tux-h2" id="cd-title">&nbsp;</div>
+
+            <div class="tux-card" style="margin-bottom:12px;">
+                <div class="tux-detail-row"><div class="tux-detail-k">Hostname</div><div id="cd-hostname"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">State</div><div id="cd-health"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">Operating system</div><div id="cd-os"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">Kernel</div><div id="cd-kernel"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">Agent version</div><div id="cd-agent"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">Policy applied</div><div id="cd-policy"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">Joined</div><div id="cd-enrolled"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">Last check-in</div><div id="cd-checkin"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">Address</div><div id="cd-ip"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">Cached credentials</div><div id="cd-cached"></div></div>
+                <div class="tux-detail-row"><div class="tux-detail-k">Machine identity</div><div id="cd-machineid" style="font-family: ui-monospace, monospace; font-size:12px;"></div></div>
+            </div>
+
+            <div class="tux-form-row">
+                <label>Description</label>
+                <text-input id="cd-display" style="width: 100%;"></text-input>
+            </div>
+
+            <div class="tux-form-row">
+                <label>Who can use this computer</label>
+                <div class="tux-muted" style="font-size:13px;" id="cd-access"></div>
+            </div>
+
+            <div class="tux-form-row">
+                <label>Recent activity</label>
+                <div id="cd-activity" class="tux-muted" style="font-size:13px; max-height:150px; overflow-y:auto;"></div>
+            </div>
+
+            <div style="text-align:right; margin-top:10px;">
+                <push-button id="cd-close">Close</push-button>
+                <push-button id="cd-save">Save changes</push-button>
+            </div>
+        </popup-body>
+    </popup>
+</div>

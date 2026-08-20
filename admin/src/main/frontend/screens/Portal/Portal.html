@@ -1,0 +1,180 @@
+<!--
+    The employee's own portal.
+
+    Deliberately not the administration shell with most of the menu hidden.  An
+    employee has four things to do here -- see who they are, change their
+    password, manage their second factor, and register the SSH keys section 9.2
+    puts in their hands -- and a screen built for those four reads as a place
+    they are meant to be, rather than as an administration console they are
+    mostly locked out of.
+-->
+<div class="tux-shell">
+
+    <nav class="tux-sidebar">
+        <div class="tux-brand">tuxdom</div>
+        <div class="tux-org" id="portal-org">&nbsp;</div>
+
+        <div class="tux-nav">
+            <push-button id="portal-nav-account">Your account</push-button>
+            <push-button id="portal-nav-signin">Sign-in security</push-button>
+            <push-button id="portal-nav-keys">SSH keys</push-button>
+            <push-button id="portal-nav-shares">Shared folders</push-button>
+            <push-button id="portal-nav-apps">Applications</push-button>
+            <div class="tux-nav-sep"></div>
+            <push-button id="portal-nav-logout">Sign out</push-button>
+        </div>
+    </nav>
+
+    <main class="tux-main">
+
+        <!-- Your account -->
+        <section id="portal-account" class="portal-section">
+            <div class="tux-h1">Your account</div>
+            <div class="tux-card">
+                <table class="portal-facts">
+                    <tr><th>Name</th>        <td id="pa-display">&nbsp;</td></tr>
+                    <tr><th>Username</th>    <td id="pa-username">&nbsp;</td></tr>
+                    <tr><th>Groups</th>      <td id="pa-groups">&nbsp;</td></tr>
+                    <!--
+                        last_auth is written by the agent endpoint, so this is
+                        the last time they logged in to a COMPUTER -- not the
+                        last time they opened this page.  Labelled for what it
+                        is: somebody checking "was that me?" needs to know which
+                        question they are answering.
+                    -->
+                    <tr><th>Last computer login</th><td id="pa-last">&nbsp;</td></tr>
+                </table>
+            </div>
+
+            <div class="tux-h2">Change your password</div>
+            <div class="tux-card">
+                <label class="portal-label">Current password</label>
+                <text-input id="pw-current" password style="width:320px"></text-input>
+                <label class="portal-label">New password</label>
+                <text-input id="pw-new" password style="width:320px"></text-input>
+                <label class="portal-label">New password again</label>
+                <text-input id="pw-again" password style="width:320px"></text-input>
+                <div class="portal-actions">
+                    <push-button id="pw-save">Change password</push-button>
+                </div>
+                <!--
+                    This is the same password the person uses on every managed
+                    computer, so saying so here prevents the reasonable but wrong
+                    assumption that it applies only to this website.
+                -->
+                <p class="portal-note">This is the password you use to log in to your
+                   computers as well.</p>
+            </div>
+        </section>
+
+        <!-- Sign-in security -->
+        <section id="portal-signin" class="portal-section" style="display:none">
+            <div class="tux-h1">Sign-in security</div>
+            <div class="tux-card">
+                <p id="mfa-state" class="portal-state">&nbsp;</p>
+                <div class="portal-actions">
+                    <push-button id="mfa-enroll">Set up an authenticator app</push-button>
+                </div>
+                <div id="mfa-enrolling" style="display:none">
+                    <p class="portal-note">Scan this in your authenticator app, or type the
+                       key in by hand, then enter the six-digit code it shows.</p>
+                    <div class="portal-secret" id="mfa-secret">&nbsp;</div>
+                    <label class="portal-label">Code from the app</label>
+                    <text-input id="mfa-code" style="width:160px"></text-input>
+                    <div class="portal-actions">
+                        <push-button id="mfa-confirm">Confirm</push-button>
+                        <push-button id="mfa-cancel">Cancel</push-button>
+                    </div>
+                </div>
+                <!--
+                    Recovery codes are shown exactly once, and they go here
+                    rather than into a dialog: a dialog is dismissed with one
+                    click and cannot be copied out of comfortably, which is the
+                    wrong shape for the only chance somebody gets to keep them.
+                -->
+                <div id="mfa-recovery" style="display:none">
+                    <div class="portal-warn">These recovery codes are shown only once.
+                        Keep them somewhere safe — each one lets you sign in if you lose
+                        your phone.</div>
+                    <div class="portal-secret" id="mfa-recovery-codes"></div>
+                </div>
+            </div>
+
+            <div class="tux-h2">Passkeys</div>
+            <div class="tux-card">
+                <!--
+                    Section 5 is explicit that the person sees "sign in with a
+                    passkey", never an assertion or a FIDO2 credential.
+                -->
+                <p class="portal-note">A passkey lets you sign in with your fingerprint,
+                   face, screen lock, or a security key — with no password to remember or
+                   type.  It only works on this site, so it cannot be phished.</p>
+                <div id="passkeys-list" class="portal-list"></div>
+                <div class="portal-actions">
+                    <push-button id="passkey-add">Add a passkey</push-button>
+                </div>
+                <p class="portal-note" id="passkey-unsupported" style="display:none">
+                   This browser cannot use passkeys.</p>
+            </div>
+
+            <div class="tux-h2">Where you are signed in</div>
+            <div class="tux-card">
+                <div id="sessions-list" class="portal-list"></div>
+            </div>
+
+            <div class="tux-h2">Recent sign-ins</div>
+            <div class="tux-card">
+                <div id="history-list" class="portal-list"></div>
+            </div>
+        </section>
+
+        <!-- SSH keys -->
+        <section id="portal-keys" class="portal-section" style="display:none">
+            <div class="tux-h1">SSH keys</div>
+            <div class="tux-card">
+                <!--
+                    Registering a key grants nothing by itself, and saying so
+                    here saves the support call that follows when somebody adds
+                    a key and still cannot reach a server.
+                -->
+                <p class="portal-note">A key registered here works on the servers your
+                   administrator has given you access to.  Adding a key does not by
+                   itself grant access to anything.</p>
+                <div id="keys-list" class="portal-list"></div>
+            </div>
+
+            <div class="tux-h2">Add a key</div>
+            <div class="tux-card">
+                <label class="portal-label">Name for this key</label>
+                <text-input id="key-label" style="width:320px" placeholder="laptop"></text-input>
+                <label class="portal-label">Public key</label>
+                <text-input id="key-text" style="width:100%" placeholder="ssh-ed25519 AAAA..."></text-input>
+                <div class="portal-actions">
+                    <push-button id="key-add">Add key</push-button>
+                </div>
+                <p class="portal-note">Paste the contents of your public key file — the one
+                   ending in <code>.pub</code>.  Never paste your private key.</p>
+            </div>
+        </section>
+
+        <!-- Shared directories -->
+        <section id="portal-shares" class="portal-section" style="display:none">
+            <div class="tux-h1">Shared directories</div>
+            <div class="tux-card">
+                <p class="portal-note">Folders shared with you, and where to find them on
+                   each computer.</p>
+                <div id="shares-list" class="portal-list"></div>
+            </div>
+        </section>
+
+        <!-- Applications -->
+        <section id="portal-apps" class="portal-section" style="display:none">
+            <div class="tux-h1">Applications</div>
+            <div class="tux-card">
+                <div id="apps-list" class="portal-list"></div>
+            </div>
+        </section>
+
+    </main>
+
+</div>

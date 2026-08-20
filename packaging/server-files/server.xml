@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Tomcat configuration for a packaged tuxdom server.
+
+  This is deliberately smaller than Tomcat's stock server.xml.  Everything the
+  stock file ships commented out has been removed rather than left in place: an
+  administrator opening this file should be able to see the whole of what the
+  server does, and a 170-line file that is 140 lines of commented-out examples
+  hides the six lines that matter.
+
+  Two departures from the stock configuration are security decisions, not
+  tidying:
+
+    - The shutdown port is disabled (port="-1").  Stock Tomcat listens on
+      localhost for a plaintext "SHUTDOWN" string, which is a way to stop this
+      server available to every local user.  systemd stops it with SIGTERM,
+      which Tomcat handles through its shutdown hook, so the port buys nothing.
+    - No UserDatabaseRealm and no manager application.  Nothing authenticates
+      against Tomcat itself (the console has its own login, and the agent API
+      has its own request signing), so a Tomcat realm would only be an extra
+      credential store to keep secure.
+
+  The HTTP port is 8001 by default.  Change it here, or put a TLS-terminating
+  reverse proxy in front; see tuxdom-server(8).
+-->
+<Server port="-1" shutdown="DISABLED">
+
+  <Listener className="org.apache.catalina.startup.VersionLoggerListener" />
+  <Listener className="org.apache.catalina.core.AprLifecycleListener" />
+  <Listener className="org.apache.catalina.core.JreMemoryLeakPreventionListener" />
+  <Listener className="org.apache.catalina.mbeans.GlobalResourcesLifecycleListener" />
+  <Listener className="org.apache.catalina.core.ThreadLocalLeakPreventionListener" />
+
+  <Service name="Catalina">
+
+    <!--
+      HTTPS on 8443 is the port managed computers and browsers use.  The
+      certificate is generated at setup and is self-signed, and that is a
+      deliberate choice rather than a shortcut: enrollment authenticates the
+      certificate with an HMAC keyed by the enrollment code (see
+      docs/threat-model.md), so a joining computer proves it reached the real
+      server without any PKI at all.  A certificate authority would add cost and
+      a renewal failure mode while proving the same thing.
+
+      Replacing it with a CA-issued certificate is two lines below plus a
+      restart, and is worth doing for the browser's benefit, since
+      administrators see a warning otherwise.  Nothing about enrollment changes either way.
+    -->
+    <Connector port="8443" protocol="org.apache.coyote.http11.Http11NioProtocol"
+               maxParameterCount="1000"
+               SSLEnabled="true"
+               scheme="https" secure="true"
+               compression="on"
+               compressibleMimeType="text/html,text/xml,text/plain,text/css,text/javascript,application/javascript,application/json"
+               URIEncoding="UTF-8">
+      <SSLHostConfig protocols="TLSv1.2+TLSv1.3">
+        <Certificate certificateFile="/var/lib/tuxdom-server/tls/server.crt"
+                     certificateKeyFile="/var/lib/tuxdom-server/tls/server.key"
+                     type="RSA" />
+      </SSLHostConfig>
+    </Connector>
+
+    <!--
+      Plain HTTP, bound to loopback only.  It exists for two things: a
+      TLS-terminating reverse proxy on this host, and local troubleshooting.  It
+      is NOT reachable from the network, so an agent cannot be talked into
+      enrolling over an unauthenticated channel by pointing it at this port.
+
+      RemoteIpValve below restores the original scheme and client address when
+      there is such a proxy.  Without it Tomcat believes every request arrived
+      over plain http from the proxy's address, which breaks Kiss's same-origin
+      detection (see the CORS notes in AI/KnowledgeBase.md) and makes every
+      audit entry record the proxy as the client.  It trusts those headers only
+      from loopback and RFC 1918 addresses, so a remote client cannot spoof
+      them, and it is harmless when there is no proxy.
+    -->
+    <Connector port="8001" address="127.0.0.1" protocol="HTTP/1.1"
+               connectionTimeout="20000"
+               maxParameterCount="1000"
+               URIEncoding="UTF-8" />
+
+    <Engine name="Catalina" defaultHost="localhost">
+
+      <Host name="localhost" appBase="webapps"
+            unpackWARs="true" autoDeploy="false">
+
+        <Valve className="org.apache.catalina.valves.RemoteIpValve"
+               remoteIpHeader="x-forwarded-for"
+               protocolHeader="x-forwarded-proto" />
+
+        <Valve className="org.apache.catalina.valves.AccessLogValve"
+               directory="/var/log/tuxdom-server"
+               prefix="access" suffix=".log"
+               rotatable="true"
+               pattern="%h %l %u %t &quot;%r&quot; %s %b %D" />
+
+      </Host>
+    </Engine>
+  </Service>
+</Server>

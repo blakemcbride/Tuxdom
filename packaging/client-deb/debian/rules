@@ -1,0 +1,43 @@
+#!/usr/bin/make -f
+#
+# The client is a plain Makefile project, so this only has to hand dh the right
+# paths.  Debian keeps /usr/sbin separate from /usr/bin and puts libraries under
+# a multiarch triplet, which is exactly where the RPM's assumptions do not hold
+# -- so every path the Makefile takes as a variable is passed explicitly rather
+# than left to a default that happens to be right on one distribution.
+
+DEB_HOST_MULTIARCH ?= $(shell dpkg-architecture -qDEB_HOST_MULTIARCH)
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(MAKE) -C client
+
+override_dh_auto_install:
+	$(MAKE) -C client install \
+	    DESTDIR=$(CURDIR)/debian/tuxdom-client \
+	    PREFIX=/usr \
+	    LIBDIR=/usr/lib/$(DEB_HOST_MULTIARCH) \
+	    SECDIR=/usr/lib/$(DEB_HOST_MULTIARCH)/security \
+	    SBINDIR=/usr/sbin \
+	    BINDIR=/usr/bin
+
+override_dh_auto_test:
+	# The build already runs link-check, which is the test that matters here:
+	# it fails the build if the NSS module ever gains a dependency beyond libc.
+
+# The agent is not enabled or started on install.  Installing a package must
+# never change how a computer authenticates -- that happens only on "join",
+# which starts the unit itself.
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start
+
+# The sudoers drop-in is mode 0440 by design; lintian's usual complaint about
+# non-standard permissions in /etc is wrong for sudoers, which refuses to read
+# a file that is group- or world-writable.
+override_dh_fixperms:
+	dh_fixperms
+	chmod 0440 debian/tuxdom-client/etc/sudoers.d/50-tuxdom

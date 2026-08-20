@@ -1,0 +1,18 @@
+[Unit]
+Description=Tuxdom Kerberos administration socket
+Documentation=man:tuxdom-server(8)
+
+[Socket]
+#  The privilege boundary.  The directory is root-owned and group-readable by
+#  the server user, so only that user can reach the socket, and reaching it is
+#  the ONLY thing that user can do -- it gains no ability to run anything.
+ListenStream=/run/tuxdom-kerberos/socket
+SocketMode=0660
+SocketUser=root
+SocketGroup=tuxdom
+RuntimeDirectory=tuxdom-kerberos
+RuntimeDirectoryMode=0750
+Accept=yes
+
+[Install]
+WantedBy=sockets.target

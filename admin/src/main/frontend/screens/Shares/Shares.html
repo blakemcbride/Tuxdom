@@ -1,0 +1,76 @@
+<div>
+    <div class="tux-h1">Shared directories</div>
+    <div class="tux-sub">A directory on one computer, usable from others.  Who may read or
+        write is decided here, per person.</div>
+
+    <!--
+        The trust model, on the screen rather than in a manual.
+        An administrator setting "read only" for one person is entitled to know
+        what enforces it -- and, just as importantly, what the platform must
+        provide for that enforcement to reach across the network at all.
+    -->
+    <div class="tux-attention" id="sh-note">
+        Permissions are enforced against the person, not against their computer:
+        each share is carried over Kerberos, and the file permissions apply to
+        whoever is actually signed in.
+    </div>
+
+    <div class="tux-toolbar">
+        <push-button id="sh-new">Share a directory</push-button>
+        <push-button id="sh-refresh">Refresh</push-button>
+        <div class="tux-spacer"></div>
+        <span class="tux-muted" id="sh-count"></span>
+    </div>
+
+    <div id="sh-health"></div>
+    <div id="sh-list" class="portal-list"></div>
+
+    <popup id="sh-new-popup" width="520px" height="420px">
+        <popup-title>Share a directory</popup-title>
+        <popup-body>
+            <label class="portal-label">Computer offering it</label>
+            <drop-down id="sh-computer" style="width:100%"></drop-down>
+            <label class="portal-label">Directory on that computer</label>
+            <text-input id="sh-path" style="width:100%" placeholder="/srv/projects"></text-input>
+            <label class="portal-label">Share it as</label>
+            <text-input id="sh-name" style="width:260px" placeholder="projects"></text-input>
+            <p class="portal-note">The name others see.  It need not match the directory,
+               and each computer using it may put it anywhere.</p>
+            <div class="portal-actions">
+                <push-button id="sh-create">Share it</push-button>
+                <push-button id="sh-cancel">Cancel</push-button>
+            </div>
+        </popup-body>
+    </popup>
+
+    <popup id="sh-perm-popup" width="520px" height="400px">
+        <popup-title>Who may use it</popup-title>
+        <popup-body>
+            <div class="tux-h2" id="sh-perm-for">&nbsp;</div>
+            <div id="sh-perm-list" class="portal-list"></div>
+            <label class="portal-label">Add</label>
+            <drop-down id="sh-subject" style="width:100%"></drop-down>
+            <label class="portal-label">May</label>
+            <drop-down id="sh-access" style="width:220px"></drop-down>
+            <div class="portal-actions">
+                <push-button id="sh-perm-add">Set</push-button>
+                <push-button id="sh-perm-done">Done</push-button>
+            </div>
+        </popup-body>
+    </popup>
+
+    <popup id="sh-mount-popup" width="520px" height="330px">
+        <popup-title>Use it on a computer</popup-title>
+        <popup-body>
+            <div class="tux-h2" id="sh-mount-for">&nbsp;</div>
+            <label class="portal-label">Computer</label>
+            <drop-down id="sh-mount-computer" style="width:100%"></drop-down>
+            <label class="portal-label">Put it at</label>
+            <text-input id="sh-mount-at" style="width:100%" placeholder="/mnt/projects"></text-input>
+            <div class="portal-actions">
+                <push-button id="sh-mount-add">Add it</push-button>
+                <push-button id="sh-mount-done">Done</push-button>
+            </div>
+        </popup-body>
+    </popup>
+</div>

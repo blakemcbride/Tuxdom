@@ -1,0 +1,754 @@
+\documentclass[11pt,a4paper]{report}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{parskip}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyvrb}
+\usepackage{longtable}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{nosep,leftmargin=1.5em}
+\titleformat{\chapter}[hang]{\Large\bfseries}{\thechapter.}{0.6em}{}
+\titlespacing*{\chapter}{0pt}{0pt}{1.5em}
+
+%  A verbatim environment cannot be wrapped with \newenvironment -- it must be
+%  declared, or LaTeX scans past the end of the block looking for a line that
+%  never comes.
+\DefineVerbatimEnvironment{screen}{Verbatim}%
+  {frame=single,framesep=6pt,fontsize=\small,samepage=true}
+
+\title{\textbf{tuxdom}\\[0.4em]\Large Administrator's Guide}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\vfill
+\noindent
+This guide describes how to run tuxdom: a central identity and access
+system for Linux computers. It is written for the person responsible for the
+organization's accounts, machines, and files.
+
+\noindent
+Where a feature has a limitation, this guide says so in the section that
+describes the feature, rather than in a list of caveats at the back.
+\vfill
+
+\tableofcontents
+
+% =====================================================================
+\chapter{What this system does}
+
+tuxdom gives an organization one place to decide who exists, what they
+may use, and on which computers. Every managed machine runs a small agent that
+fetches a signed policy document and applies it. Nothing is configured by hand
+on the machines themselves.
+
+\section{What it replaces}
+
+Without a central system, each Linux computer keeps its own accounts. A person
+joining needs an account created everywhere; a person leaving must be removed
+everywhere, and the one machine somebody forgets is the one that matters. Home
+directories, group membership, and \texttt{sudo} rights drift apart until
+nobody can say what is true.
+
+tuxdom answers those questions centrally:
+
+\begin{itemize}
+  \item \textbf{Who exists} --- users and groups, with POSIX ids allocated once
+        and identical on every machine.
+  \item \textbf{Who may use what} --- access rules granting login, SSH, or
+        \texttt{sudo} on named computers or groups of computers.
+  \item \textbf{How they prove who they are} --- passwords, second factors,
+        passkeys, and Kerberos.
+  \item \textbf{What the machines run} --- required and prohibited software,
+        screen-lock and update settings.
+  \item \textbf{What is shared} --- directories offered by one computer and
+        used from others.
+\end{itemize}
+
+\section{The parts}
+
+\begin{longtable}{@{}p{0.28\textwidth}p{0.66\textwidth}@{}}
+\textbf{The server} & Holds the database, signs policy, and serves the
+administration console. One per organization. \\[0.4em]
+\textbf{The console} & The web interface described in this guide. \\[0.4em]
+\textbf{The agent} & Runs on each managed computer. Fetches policy, creates
+accounts, applies settings, and reports back. \\[0.4em]
+\textbf{The portal} & What ordinary employees see: their own account, second
+factor, SSH keys, and shared folders. Described in the User's Guide. \\
+\end{longtable}
+
+\section{A principle worth knowing early}
+
+The server decides and the agent applies. An agent never works anything out for
+itself: policy arrives already resolved, signed, and version-stamped. A machine
+that cannot reach the server keeps working from its cached policy for a
+configurable period, and a machine that has never fetched policy has no
+configuration at all rather than a stale guess at one.
+
+% =====================================================================
+\chapter{Installing the server}\label{ch:install}
+
+\section{Before you start}
+
+\textbf{Fedora or RHEL, for now.} The server and the computers it manages run
+Fedora or RHEL. A Debian or Ubuntu computer can be enrolled and will get
+accounts, access rules, SSH keys, software policy and settings --- but not
+Kerberos, which its package does not yet install or wire into the login stack.
+Since shared directories are built on Kerberos, those machines cannot offer or
+use a share either. Plan on Fedora or RHEL where you need the whole system.
+
+\textbf{Give the server a name.} Use a real host name --- not an IP address.
+Two features refuse to work without one:
+
+\begin{itemize}
+  \item \textbf{Passkeys.} A browser will not create or use a passkey on a
+        server reached by address. It reports ``This is an invalid domain''
+        before any of this software runs.
+  \item \textbf{Kerberos.} Principals are built from host names. A realm
+        whose server is named by address cannot work, and every later failure
+        will report something other than the real cause.
+\end{itemize}
+
+\subsection*{Choosing the name}
+
+A host name is two parts joined by a dot: the machine, then the domain it
+belongs to.
+
+\begin{screen}
+sd-server.acme.com
+|_______| |______|
+ machine   domain
+\end{screen}
+
+You choose both, and the domain is the harder decision, so take it first.
+
+\paragraph{Which domain.}
+
+The examples use an imaginary organization, Acme --- substitute your own
+throughout.
+
+\textbf{If your organization owns a domain}, use it. You may also use a
+subdomain of it, if you would rather keep internal machine names out of the
+domain where you publish public records; both are correct, and the choice is
+tidiness rather than function.
+
+\textbf{If your organization owns no domain}, use a name under
+\texttt{.internal}, which exists for this purpose and can never collide with
+anything on the public internet.
+
+\begin{screen}
+The domain you pick      The server's host name becomes
+---------------------    ------------------------------
+acme.com                 sd-server.acme.com
+corp.acme.com            sd-server.corp.acme.com
+acme.internal            sd-server.acme.internal
+\end{screen}
+
+\textbf{Only the left column is your decision.} The right column is simply that
+domain with the machine's name put in front of it --- and it is the full host
+name: what you type into a browser, and what other computers use to reach this
+server.
+
+Two ways to get the domain wrong, both of which produce failures that name
+something other than the cause:
+
+\begin{itemize}
+  \item \textbf{Do not use \texttt{.local}.} It is claimed by multicast DNS.
+        Names under it may resolve, intermittently, to something you did not
+        intend.
+  \item \textbf{Do not invent a domain that looks public.} Using
+        \texttt{acme.net} when somebody else owns it means that on the day your
+        machines can reach the real one, two different answers exist for the
+        same name and which one wins depends on where you are standing.
+\end{itemize}
+
+\paragraph{Which machine name.}
+
+\texttt{sd-server} or \texttt{identity} is better than \texttt{srv14}. The
+machine name is not only how the server is reached: it becomes part of its Kerberos
+principals and of every keytab issued for it, and it appears in messages
+somebody reads at two in the morning while working out what is broken.
+
+\paragraph{And the realm.}
+
+The Kerberos realm is conventionally the domain in capitals ---
+\texttt{acme.com} gives \texttt{ACME.COM}, and \texttt{acme.internal} gives
+\texttt{ACME.INTERNAL}. You are asked for the realm separately, so it need not
+match, but matching is the convention and anything else is a decision you will
+have to explain to whoever comes next.
+
+\textbf{The name is effectively permanent} once machines have enrolled and
+Kerberos principals exist. There is no supported way to rename a realm. Choose
+it deliberately.
+
+\subsection*{Making the name work}
+
+The name has to resolve to the server's address on every machine that uses it.
+Being ``in DNS'' is one way to achieve that, not a requirement in itself --- and
+on a small local network it is often not the way. What matters is only that
+this works:
+
+\begin{screen}
+getent hosts sd-server.acme.com
+\end{screen}
+
+Run on a computer that is \emph{not} the server, that must print the server's
+address. Until it does, the name is not usable and nothing below will help.
+
+\textbf{This system does not set any of it up.} Installing the server changes
+nothing about name resolution; it is yours to arrange.
+
+\paragraph{First, find out what your network already does.}
+
+On a computer on your network, ask for another computer by name:
+
+\begin{screen}
+getent hosts some-other-computer
+\end{screen}
+
+\textbf{If that prints an address}, your network already resolves machine names
+somehow, and the server should be added the same way those machines got there.
+Where that is depends entirely on what you run --- the DHCP or hostname page of
+a router or firewall, a \texttt{dnsmasq} or Pi-hole configuration, or Active
+Directory's DNS on a Windows network. If you run a full DNS server, the entry
+you are adding is called an \emph{A record}; most other tools just ask for a
+name and an address.
+
+\textbf{If it prints nothing}, your network does not resolve local machine
+names at all. That is ordinary --- plenty of networks only ever use addresses
+--- and the next paragraph is your answer.
+
+\paragraph{Otherwise, use \texttt{/etc/hosts}.}
+
+Write the fact into a file on each computer that needs it. One line, address
+first:
+
+\begin{screen}
+192.168.1.10    sd-server.acme.com
+\end{screen}
+
+Put it on every computer before you enroll it, and on any machine people use
+the console from. This always works, needs no infrastructure, and for a small
+number of machines it is a perfectly good permanent answer.
+
+Two costs, both real. It does not scale --- a hundred computers is a hundred
+edits, and changing the server's address means revisiting every one. And a
+phone or tablet has no \texttt{/etc/hosts} you can edit, so if people will open
+the portal on a phone, or use passkeys, this option cannot reach them and your
+network will have to resolve the name properly.
+
+\paragraph{A warning about public domains.}
+
+If you chose a domain your organization owns publicly, such as
+\texttt{acme.com}, note that the DNS answering for it on the internet is
+usually hosted by your registrar and has nothing to do with your local network.
+Putting a private address like \texttt{192.168.1.10} there publishes your
+internal layout and still does not help a machine on your own network resolve
+the name. Internal names belong in whatever answers on the inside --- which is
+the whole of this section --- or in \texttt{/etc/hosts}.
+
+\paragraph{One part you do not have to arrange.}
+
+Kerberos needs computers to resolve \emph{each other} by name, not just to
+resolve the server --- which on a network that does not resolve local names
+would mean an entry per computer, everywhere. This system does that part for
+you: it already knows every machine's name and address, and each enrolled
+computer writes them into a block of \texttt{/etc/hosts} that it manages,
+leaving the rest of the file alone.
+
+It does not change anything above, because it arrives with policy --- that is,
+\emph{after} a computer has enrolled. The server's own name must still resolve
+by itself before that computer can join, or before a browser can reach the
+console.
+
+\section{Installing}
+
+Install the server package and start it:
+
+\begin{screen}
+dnf install ./tuxdom-server-0.1.0-1.fc44.noarch.rpm
+systemctl enable --now tuxdom-server
+\end{screen}
+
+\textbf{Where that file comes from.} There is no public repository for this
+software, so the package is one you build --- see \texttt{docs/building.md} in
+the source tree, which covers both the server and client packages for RPM and
+Debian systems. Installing it by path, as above, is deliberate: \texttt{dnf}
+still resolves Java, PostgreSQL, Kerberos and the rest from your distribution's
+own repositories, and only this one file is local. If you publish the packages
+to an internal repository, the shorter \texttt{dnf install
+tuxdom-server} works as you would expect.
+
+The first administrator's password is written to
+\texttt{/var/lib/tuxdom-server/first-admin-password.txt}. Sign in with
+it, change it, and delete the file.
+
+\section{Creating the Kerberos realm}
+
+Do this next, before enrolling computers and before adding people, because
+doing it in that order avoids work later.
+
+Chapter~\ref{ch:kerberos} gives the steps and explains what the realm does;
+it is one screen and takes a minute.
+
+Do it at this point for one reason. People who already exist when the realm is
+created cannot use Kerberos until they next set their password, because their
+stored passwords are one-way hashes and there is nothing to copy into the
+realm. Creating the realm first means nobody is ever in that position.
+Chapter~\ref{ch:kerberos} describes what the realm does and what to watch.
+
+\section{Enrolling a computer}
+
+Enrollment is deliberately credentialed: a machine cannot join by knowing a
+host name.
+
+\begin{enumerate}
+  \item In the console, open \textbf{Computers} and create an enrollment code.
+        It is single-use and short-lived.
+  \item On the computer, install the agent package and run:
+\begin{screen}
+tuxdom join https://sd-server.acme.com
+\end{screen}
+  \item Enter the code when prompted.
+\end{enumerate}
+
+The computer receives a machine key, pins the server's TLS certificate, and
+begins fetching policy. From then on every request it makes is signed with that
+key.
+
+\textbf{Leaving.} \texttt{tuxdom leave} removes the machine's
+configuration. Removing a computer in the console revokes its credential, which
+stops it centrally even if nobody can reach it.
+
+% =====================================================================
+\chapter{People and groups}
+
+\section{Creating people}
+
+\textbf{Users} $\rightarrow$ \textbf{New user}. A person gets a login name, a
+display name, and a password. Their POSIX uid is allocated centrally and is the
+same number on every computer in the organization --- which is what makes file
+ownership meaningful across machines, and what makes shared directories work.
+
+\section{Disabling and deleting}
+
+\textbf{Disabling is the leaver action.} It stops console sign-in, agent
+authentication, and Kerberos tickets in one operation. Prefer it to deletion:
+the account and its history remain, and the person can be re-enabled without
+being rebuilt.
+
+Deleting a person removes their account, their credentials, their SSH keys,
+their Kerberos principal, and any shared-directory permissions naming them.
+
+\textbf{One limit worth understanding.} A Kerberos ticket already issued keeps
+working until it expires --- typically within ten hours. That is inherent to
+Kerberos: a ticket is a statement the server is no longer consulted about.
+Disabling is effective within the ticket lifetime, not instantly.
+
+\section{Computers that are not connected}
+
+A laptop taken home is the normal case, not an exception, and it changes
+nothing about who may do what.
+
+Every computer keeps the last policy it was given, signed by the server, and
+answers every question from it: who exists, which groups they are in, who may
+log in here, and who may use \texttt{sudo}. None of that consults the network.
+So a computer that cannot reach the server \emph{freezes} its permissions ---
+it does not lose them, and it does not fall back to letting the local password
+decide.
+
+Both directions matter, and they fail in opposite ways:
+
+\begin{itemize}
+  \item What was allowed keeps working. Somebody who has signed in on that
+        computer before can sign in again while away, using the credential
+        cached at their last successful online sign-in.
+  \item \textbf{What was denied stays denied.} Disconnecting is not a way
+        around a rule. Somebody refused by policy is refused just as firmly
+        with the network unplugged.
+\end{itemize}
+
+\textbf{The cached credential expires.} By default a person may sign in
+offline for fourteen days after their last \emph{online} sign-in. Signing in
+offline does not extend that window --- otherwise a computer that never came
+back would renew its own credentials forever. After it lapses, that person
+cannot sign in on that computer until it reaches the server again.
+
+\textbf{Changes reach a disconnected computer when it reconnects, and not
+before.} Disabling somebody is immediate everywhere the server can be reached;
+a machine that is away learns on its next check-in. The fourteen-day window
+above is what bounds that gap, and it is the reason to shorten it if the
+organization needs a tighter one.
+
+\textbf{Putting an old policy back does not work.} A policy carries a version,
+and each computer records the highest it has applied. If the file on disk is
+ever older than that --- because a machine was restored from an old disk image,
+or because somebody kept a copy from when they had access and put it back ---
+it is refused rather than obeyed, and the journal says so by version:
+
+\begin{screen}
+the cached policy on this computer is version 1754 but version 1755
+was already applied here; it has been replaced with an older copy and
+is being ignored.  Central users cannot log in until this computer
+reaches the server.
+\end{screen}
+
+Reconnecting the computer is the whole remedy: it fetches the current policy
+and returns to normal by itself. Note the local administrator account is
+unaffected throughout --- refusing a bad policy never leaves a machine with
+nobody able to log in.
+
+\textbf{What this does not do.} Somebody with root on the computer in front of
+them can defeat any check that computer makes, by editing local files or
+replacing the software. Central permissions bind the people using a managed
+machine, not a person who administers it. What binds that person is everything
+the machine does not decide for itself: Kerberos tickets come from the server,
+and shared directories are granted by the computer exporting them. Away from
+the network, neither works at all.
+
+\section{Groups}
+
+Groups are how access is granted in practice. A group has a POSIX gid, also
+allocated centrally, and appears as a real group on every machine where its
+members may log in.
+
+A group with members cannot be deleted; remove them first, so that whoever is
+about to lose access is visible before it happens.
+
+% =====================================================================
+\chapter{Access}
+
+\section{Rules}
+
+An access rule joins \emph{subjects} (people or groups) to \emph{targets}
+(computers or computer groups) with a permission:
+
+\begin{longtable}{@{}p{0.16\textwidth}p{0.78\textwidth}@{}}
+\textbf{LOGIN} & May use the computer at all. Without this, the person does not
+exist on that machine. \\[0.4em]
+\textbf{SSH} & May reach it over SSH, using keys they registered themselves. \\[0.4em]
+\textbf{SUDO} & May use \texttt{sudo} there. \\
+\end{longtable}
+
+\textbf{SSH does not imply LOGIN.} Granting only SSH means the person is not
+permitted on the computer, so there is no account to connect to. Grant both.
+
+\section{Reading rules back}
+
+Every rule is displayed as a sentence: \emph{``developers may log in to
+sd-acct1''}. When a rule's subject or target is deleted, the rule is disabled
+rather than left reading as ``a deleted group may log in'' --- a rule that
+grants nothing should not look live.
+
+% =====================================================================
+\chapter{How people prove who they are}
+
+\section{Passwords}
+
+One password per person, used for the console, the portal, and every managed
+computer. It is stored as a one-way hash and cannot be recovered --- only reset.
+
+\section{Second factors}
+
+An authenticator application (TOTP) and single-use recovery codes. You can
+require a second factor of:
+
+\begin{itemize}
+  \item \textbf{everyone}, or \textbf{administrators} --- one server-wide
+        setting;
+  \item \textbf{selected groups} --- \textbf{Security} $\rightarrow$ required
+        groups;
+  \item \textbf{remote application login} --- sign-ins through single sign-on,
+        which in many deployments face the internet and deserve more protection
+        than the console does.
+\end{itemize}
+
+Somebody who has enrolled a factor is always asked for it, whatever the policy
+says. Turning a requirement on does not lock out an administrator who has not
+enrolled: the console asks them to enrol instead.
+
+\section{Passkeys}
+
+A passkey signs in with a fingerprint, a face, a screen lock, or a security key
+--- no password typed anywhere. The private half never leaves the device, so a
+stolen copy of this database lets nobody sign in as anybody.
+
+Passkeys are phishing-resistant because the browser tells the server which site
+it is really on, and a convincing copy of your site cannot produce that.
+
+\textbf{Requirement.} The server must be reached by host name. See
+Chapter~\ref{ch:install}.
+
+\section{Authentication policy}
+
+\textbf{Security} $\rightarrow$ authentication policy, server-wide or per group:
+
+\begin{longtable}{@{}p{0.30\textwidth}p{0.64\textwidth}@{}}
+\textbf{Password allowed} & The default. \\[0.4em]
+\textbf{Password + MFA required} & A second factor, regardless of the MFA
+settings. \\[0.4em]
+\textbf{Passkey preferred} & A passkey is offered first; a password still works. \\[0.4em]
+\textbf{Passkey required} & A password is refused outright. \\
+\end{longtable}
+
+The strictest applicable policy wins, so adding somebody to an ordinary group
+can never weaken their sign-in.
+
+Setting \textbf{passkey required} on a group whose members have no passkey is
+refused, and the refusal names them. That is the safety catch: without it, one
+click would lock those people out.
+
+% =====================================================================
+\chapter{Single sign-on for applications}
+
+An internal web application can hand its login to this server using OpenID
+Connect: the application never sees a password.
+
+\begin{enumerate}
+  \item \textbf{Applications} $\rightarrow$ \textbf{Register}. Give a name and
+        the exact redirect address.
+  \item The client secret is shown \emph{once}. Copy it now; it cannot be read
+        back afterwards.
+  \item Grant access to the people or groups who should be able to open it.
+\end{enumerate}
+
+Access is checked before a code is ever issued, so somebody who may not use an
+application is told plainly rather than landing inside one that half works.
+
+\textbf{Redirect addresses are matched exactly.} No wildcards, no prefixes. An
+application that can be talked into redirecting elsewhere hands the sign-in to
+whoever chose the destination.
+
+% =====================================================================
+\chapter{Kerberos}\label{ch:kerberos}
+
+Kerberos is how this system authenticates people to things that are not web
+applications. It is the same mechanism Active Directory uses, and it is what
+lets a shared directory enforce ``Mary may write, Jo may not'' against Mary and
+Jo rather than against the computers they happen to be sitting at.
+
+You create the realm once, from the console, as part of setting the system up.
+Nothing about it is done by hand: no \texttt{kadmin}, no hand-edited
+\texttt{krb5.conf}, no keytab copied between machines. Kerberos has a poor
+reputation for setup, and that reputation was earned by doing all of those
+things manually.
+
+\section{What it changes}
+
+Three consequences worth knowing before you create the realm, because each
+produces a question later that is easier to answer if you were expecting it.
+
+\begin{itemize}
+  \item \textbf{Disabling somebody is no longer instantaneous.} A ticket
+        already issued keeps working until it expires --- ten hours by default.
+        A ticket is a signed statement the server is not consulted about again,
+        so this is inherent to Kerberos rather than a limitation here. It is
+        the argument for keeping ticket lifetimes short. Everything else about
+        disabling --- console sign-in, new tickets, agent authentication ---
+        stops at once.
+  \item \textbf{Clocks matter.} Kerberos refuses any request from a machine
+        more than five minutes out and reports it as an authentication failure,
+        which sends you to look at passwords. Modern distributions run a time
+        service by default, so this usually needs nothing from you --- but
+        suspended virtual machines and bad hardware clocks do drift. This
+        system reports drift past four minutes as a finding, before Kerberos
+        starts refusing anything.
+  \item \textbf{The realm's master key must not be lost.} Losing it makes every
+        credential in the organization unrecoverable and the realm must be
+        rebuilt from nothing. Backups include it, and restoring has been tested
+        --- see Chapter~\ref{ch:backups}, which is not background reading.
+\end{itemize}
+
+\textbf{People who already exist} cannot use Kerberos until they next set their
+password. Their stored passwords are one-way hashes, correctly, so there is
+nothing to copy into the realm. Each person becomes able to use it at their
+next password change, and the console reports how many are still waiting. If
+you create the realm during installation, before adding anybody, this does not
+arise.
+
+\textbf{A dead KDC does not lock anybody out of their computer.} The Kerberos
+step in the login stack is deliberately not mandatory: if the realm is
+unreachable, people log in as they otherwise would and simply have no ticket
+until it returns.
+
+\section{Creating the realm}
+
+\textbf{Security} $\rightarrow$ \textbf{Kerberos} $\rightarrow$ create the
+realm. Give it a name --- conventionally your domain in capitals, such as
+\texttt{ACME.INTERNAL} --- and the host name computers will reach the server by.
+
+That is the entire setup. The server creates the database, starts the key
+server, opens the firewall, and gives every existing person a principal.
+Machines receive their configuration and their own credential automatically as
+they check in.
+
+\textbf{Back it up today.} The realm's master key lives on the server. Without
+it, every Kerberos credential in the organization is unrecoverable and the realm
+must be rebuilt from nothing. It is included in the backups described in
+Chapter~\ref{ch:backups} --- confirm one has run.
+
+\section{Existing people}
+
+People who existed before the realm cannot use Kerberos until they next set
+their password: their stored passwords are one-way hashes and cannot be copied
+into it. The console reports who is still waiting.
+
+\section{Names, not addresses}
+
+Kerberos resolves host names. If your network has no DNS, the server publishes
+every machine's name and address and the agents maintain a managed block in
+\texttt{/etc/hosts}, so this works without you deploying DNS first.
+
+% =====================================================================
+\chapter{Shared directories}
+
+One computer offers a directory under a name; others use it wherever they like.
+
+Sharing is built on Kerberos, so the realm must exist first
+(Chapter~\ref{ch:kerberos}); the
+console refuses to create a share before it does, and says why. That is also
+why sharing is available on Fedora and RHEL only --- a Debian or Ubuntu
+computer can neither offer a share nor use one.
+
+Permissions are enforced against the \emph{person}: what Mary may do is decided
+by who Mary is, not by which computer she connected from.
+
+\section{Sharing}
+
+\textbf{Shared directories} $\rightarrow$ \textbf{Share a directory}. Choose the
+computer, the directory on it, and the name others will see. The name need not
+match the path, and each computer using it may put it anywhere.
+
+System directories cannot be shared, and nothing can be mounted over one.
+Those refusals are made by the server, so a machine cannot be talked into them.
+
+\section{Who may use it}
+
+Per person, per group, or everyone, as \textbf{read}, \textbf{read and write},
+or \textbf{no access}. ``No access'' wins over everything, so
+``everyone may read, except this contractor'' is expressible.
+
+\textbf{Permissions apply to the person, not to their computer.} That is what
+Kerberos buys: the file permissions apply to whoever is actually signed in.
+
+Withdrawing a permission removes it from the machine, not merely from the
+database --- verified against the real filesystem, because revocation that does
+not revoke would be the worst possible failure here.
+
+\section{Platform requirement}
+
+A Kerberos-protected share needs a working NFS GSS acceptor in the machine's
+kernel. Where that is missing, exports and permissions are configured correctly
+and every mount is refused with ``access denied by server''. The signature of
+this problem is that an ordinary (\texttt{sec=sys}) mount of the same export
+succeeds while every Kerberos flavour fails. Check for
+\texttt{/proc/fs/nfsd/use-gss-proxy} on the exporting machine before
+investigating anything else.
+
+% =====================================================================
+\chapter{Computers, policy, and software}
+
+\section{Settings}
+
+Policies set a screen-lock timeout, automatic security updates, and similar
+settings from a fixed catalogue. Assign a policy to computers or computer
+groups; the console can \textbf{simulate} a change and tell you what would
+happen before you make it, and \textbf{explain} why any computer has the setting
+it has.
+
+\section{Software}
+
+A policy may require or prohibit software by a logical name --- ``Git'' --- and
+each machine installs the right package for its own distribution. Required
+software is installed automatically.
+
+\textbf{Withdrawing a requirement does not uninstall anything.} It stops
+requiring it. Only \emph{prohibited} removes software, and it will not remove
+packages the system depends on.
+
+\section{Agent updates}
+
+Publish a new agent version and advance it in stages: one test computer first,
+then the rest. Nothing is offered to anybody until you advance the rollout
+deliberately, and each machine's outcome is recorded.
+
+\section{Inventory and compliance}
+
+Each computer reports its hardware, operating system, and installed packages.
+The console answers questions such as which machines are low on disk, which run
+an old agent, and which are not applying policy.
+
+% =====================================================================
+\chapter{Backups}\label{ch:backups}
+
+\section{What a backup contains}
+
+The database, the policy signing key, the configuration, the TLS material, and
+--- when you run one --- the Kerberos database \emph{and} its master key.
+
+Two of those matter more than they look:
+
+\begin{itemize}
+  \item \textbf{The policy signing key.} A backup without it restores cleanly
+        and silently strands every enrolled computer: agents pin the public half
+        at join time, and would have to enroll again.
+  \item \textbf{The Kerberos master key.} A backup with the realm's database but
+        not its key restores to something nobody can open.
+\end{itemize}
+
+\section{Using the console}
+
+\textbf{Backups} shows what has been kept, with dates and sizes, and a
+\textbf{Back up now} button. Backups also run daily on their own; a server that
+was switched off catches up when it starts.
+
+\textbf{What is in it} reads a backup's manifest without restoring it --- how
+many people, which schema version, and whether both keys above are present. Use
+it: this is the difference between believing your backups are good and knowing
+it.
+
+\section{Restoring}
+
+\textbf{Restore} replaces everything on the server with the contents of a
+backup. You must type the backup's name to confirm.
+
+Understand what happens: the database the console is running on is replaced.
+Every session ends, including yours, and the server must be restarted
+afterwards. Warnings about a backup's contents are shown \emph{before} you
+confirm, not after.
+
+% =====================================================================
+\chapter{When something is wrong}
+
+Some failures report a cause that is not the real one. These are the ones worth
+recognising.
+
+\begin{longtable}{@{}p{0.30\textwidth}p{0.64\textwidth}@{}}
+\textbf{``Authentication failed'' everywhere, suddenly} & A clock more than five
+minutes out. Kerberos refuses it and calls it an authentication failure. The
+console reports drifting clocks by name under Kerberos health. \\[0.6em]
+\textbf{A share refuses every mount} & See the platform requirement in
+Chapter~\ref{ch:kerberos}. \\[0.6em]
+\textbf{A person cannot log in to one machine} & Check that they have a
+\textbf{LOGIN} rule for it, not only SSH. \\[0.6em]
+\textbf{A new computer applies nothing} & It has not fetched policy. Check that
+it enrolled and that its credential has not been revoked. \\[0.6em]
+\textbf{Somebody who left still has access} & Disable, do not delete, and
+remember that an issued Kerberos ticket survives until it expires. \\
+\end{longtable}
+
+\section{The audit log}
+
+Every administrative action is recorded as a sentence, with who did it and when.
+It is the first place to look when the question is ``when did this change?''.
+
+A restore is recorded \emph{before} it runs --- afterwards the audit table is
+the one from the backup, and will contain no record that a restore happened at
+all. That line survives in the server's journal.
+
+\end{document}

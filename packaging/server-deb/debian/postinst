@@ -1,0 +1,73 @@
+#!/bin/sh
+#
+# Creates the service account and deploys the application.  It does not start
+# anything: see debian/rules.
+set -e
+
+STATE=/var/lib/tuxdom-server
+SHARE=/usr/share/tuxdom-server
+LOGDIR=/var/log/tuxdom-server
+
+case "$1" in
+    configure)
+        # A system account with no shell and no writable home.  The server reads
+        # its configuration and writes its own state; it has no reason to be
+        # able to log in.
+        if ! getent passwd tuxdom >/dev/null; then
+            adduser --system --group --no-create-home \
+                    --home "$STATE" --shell /usr/sbin/nologin \
+                    --gecos "tuxdom server" tuxdom >/dev/null
+        fi
+
+        # The configuration directory must be readable by the account the server
+        # runs as, and writable by nobody but root.  Ownership cannot be set in
+        # debian/rules because the account does not exist at build time -- and a
+        # directory left root:root 0750 is not a permission error the server can
+        # report usefully: Tomcat simply says "server instance is not
+        # configured", because it could not traverse the directory to find
+        # server.xml at all.
+        chown root:tuxdom /etc/tuxdom /etc/tuxdom/tomcat 2>/dev/null || true
+        chmod 0750 /etc/tuxdom /etc/tuxdom/tomcat 2>/dev/null || true
+
+        # Deploy the application into this instance.
+        #
+        # The service is stopped first and started again afterwards rather than
+        # replaced underneath: swapping a 60 MB WAR under a running Tomcat means
+        # the running instance loses the files it is serving from, and the next
+        # one can read a WAR that is still being written.  Both ROOT and
+        # ROOT.war are removed because Tomcat prefers a directory to a WAR of
+        # the same name, so a deploy that failed halfway leaves a partial ROOT/
+        # that every later start serves instead -- 404 on everything, while the
+        # log says startup took 70 milliseconds.
+        tux_was_active=0
+        if systemctl is-active --quiet tuxdom-server 2>/dev/null; then
+            tux_was_active=1
+            systemctl stop tuxdom-server >/dev/null 2>&1 || true
+        fi
+
+        rm -rf "$STATE/tomcat/webapps/ROOT" "$STATE/tomcat/webapps/ROOT.war"
+        rm -rf "$STATE/tomcat/work"/* 2>/dev/null || true
+        cp -f "$SHARE/tuxdom.war" "$STATE/tomcat/webapps/ROOT.war"
+        chown -R tuxdom:tuxdom "$STATE" "$LOGDIR" 2>/dev/null || true
+
+        if [ "$tux_was_active" -eq 1 ]; then
+            systemctl start tuxdom-server >/dev/null 2>&1 || true
+        fi
+
+        if [ -z "$2" ]; then
+            cat <<'MSG'
+
+  tuxdom server installed.  It is not configured or running yet.
+
+  To create the database, generate this server's keys and start it:
+
+      tuxdom-server setup --organization "Your Organization"
+
+MSG
+        fi
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0
