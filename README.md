@@ -15,17 +15,18 @@
 > as something to put in front of an organization's logins yet. See [Status](#status).
 
 Tuxdom gives a small or medium-sized organization the most important corporate benefits of
-Microsoft Active Directory — one place to manage people, groups, computers, and who may sign
-in to what — without requiring anyone to understand LDAP, Kerberos, DNS, certificate
-authorities, or Linux authentication internals.
+Microsoft Active Directory — one place to manage people, groups, computers, who may sign in
+to what, and what is shared between those computers — without requiring anyone to understand
+LDAP, Kerberos, DNS, certificate authorities, or Linux authentication internals.
 
-You install one server, open a web browser, and work in four nouns:
+You install one server, open a web browser, and work in five nouns:
 
 ```
 People        who exists
 Groups        which people belong together
 Computers     which machines you manage
 Access        which groups may sign in to which computers
+Shares        which directories are offered, and who may read or write them
 ```
 
 That is the whole mental model. The system is sophisticated internally; it is meant to be
@@ -96,6 +97,52 @@ credentials. Neither has any other way in.
 
 ---
 
+## Shared directories
+
+Any managed computer can offer a directory to the organization, and any other managed
+computer can mount it — at whatever path suits that machine. Who may read or write is
+decided centrally, per person, per group, or for everyone, and it is enforced against the
+*person*, not the computer they happen to be sitting at.
+
+```
+Share a directory                          Use a shared directory
+
+  Computer:      sd-files1                   Share:      accounts  (offered by sd-files1)
+  Directory:     /srv/projects/accounts      Put it at:  /home/mary/work/accounts
+  Share it as:   accounts
+
+  Everyone                 read only
+  Group "accounting"       read and write
+  User  "contractor-jo"    no access
+```
+
+All of it is done in the console. Nobody edits `/etc/exports`, `/etc/fstab`, or
+`krb5.conf`, and nobody runs `mount`. The agent on the offering computer configures the
+NFS export and the file permissions; the agent on each using computer sets up an
+automount; and the directory is simply there for whoever signs in, with the access that
+person was given. Withdrawing a permission removes it from the offering machine, not
+merely from the database. Ordinary users see the folders shared with them, and where to
+find each one, in their portal.
+
+Underneath, it is NFSv4 with `sec=krb5p`: every request is authenticated with the Kerberos
+ticket the person received at login, and everything on the wire is encrypted. That is what
+lets "Mary may write, Jo may not" hold against Mary and Jo rather than against their
+machines. Mounts are automounts, never `fstab` entries, so a laptop that leaves the office
+does not hang at boot; and they are never `soft`, so an unreachable server makes things
+wait visibly rather than corrupt data quietly. System directories cannot be shared and
+nothing can be mounted over one — the server refuses, so a tampered machine cannot be
+talked into it.
+
+Sharing is built on the Kerberos realm, which is created from the console, and is
+currently available on Fedora and RHEL computers only; a Debian or Ubuntu computer can be
+managed but can neither offer a share nor use one. The *Shared directories* chapter of the
+[Administrator's Guide](manual/AdministratorsGuide/AdministratorsGuide.pdf) covers the
+console screens, and
+[Operating Tuxdom](docs/operating-tuxdom.md#shared-directories-and-the-realm-what-to-watch)
+covers what to watch once shares are in use.
+
+---
+
 ## What it does
 
 - Central **users and groups**, with password policy, MFA, and passkeys
@@ -110,7 +157,9 @@ credentials. Neither has any other way in.
 - **Service accounts and API credentials** (read-only)
 - **OIDC single sign-on** for web applications
 - A **Kerberos realm** with a ticket issued at login
-- **`krb5p` shared directories** with central per-user and per-group ACLs
+- **Shared directories** — a directory on one computer, mounted on any others, with read or
+  write decided centrally per person, per group, or for everyone, authenticated and
+  encrypted with Kerberos (`krb5p`). See [Shared directories](#shared-directories)
 - An **audit trail** of administrative actions, logins, and agent upgrades
 - **Backup and restore**
 
@@ -127,7 +176,7 @@ The ones most likely to matter to you:
   fresh tickets, and the console do not. Recovery is restore-from-backup — hours, not
   seconds.
 - **No LDAP endpoint, no RADIUS/802.1X, no general PKI, no integrated DNS.**
-- **No Windows, no macOS, no SMB.**
+- **No Windows, no macOS, no SMB.** Shared directories are for Linux computers only.
 - **No trusts, no cross-realm, no federation**; no OU tree and no scoped delegation.
 - **Every machine requires the agent** — there is no agentless mode.
 
@@ -202,6 +251,11 @@ tests/vm/join-rollback-test.sh        # full-VM tests; see tests/vm/README.md
 Fedora, Debian, and Ubuntu LTS — for both the server and the clients. The client packages
 are architecture-specific; the server package is `noarch` and carries Tomcat and the built
 web application.
+
+A Debian or Ubuntu computer gets accounts, access rules, SSH keys, software policy, and
+settings, but its package does not yet wire in Kerberos — so it cannot offer or use a
+[shared directory](#shared-directories) yet. Use Fedora or RHEL where you need the whole
+system.
 
 ## Status
 
