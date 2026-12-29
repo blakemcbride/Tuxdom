@@ -4,9 +4,9 @@
 const devMode = false;
 
 //  The back end of this application's development port block:
-//  Tasks.java portBase + 1 (default base 8000 -> back end 8001).
+//  Tasks.java portBase + 1 (default base 8700 -> back end 8701).
 //  Keep in sync with portBase in src/main/precompiled/Tasks.java.
-const backendUrl = 'http://localhost:8001';
+const backendUrl = 'http://localhost:8701';
 
 const {app, BrowserWindow, globalShortcut, Menu} = require('electron');
 const path = require('path');

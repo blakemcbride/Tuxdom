@@ -17,9 +17,10 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-CP="$REPO/admin/work/exploded/WEB-INF/classes"
+CLASSES="$REPO/admin/work/exploded/WEB-INF/classes"
+CP="$CLASSES:$REPO/admin/libs/Kiss.jar"
 
-[ -d "$CP" ] || { echo "no compiled classes at $CP -- run ./bld build in admin/ first"; exit 1; }
+[ -d "$CLASSES" ] || { echo "no compiled classes at $CLASSES -- run ./bld build in admin/ first"; exit 1; }
 
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT

@@ -191,14 +191,9 @@ tests/unit/b64-test
 tests/unit/nss-harness
 
 # ===== additions at first commit =====
-# Maven-downloaded jars the existing admin/libs/ rules missed.  Every name
-# below is an <artifactId> in admin/pom.xml, so the build fetches them; they
-# are not vendored.
-admin/libs/abcl.jar
+# Downloaded jars the existing admin/libs/ rules missed.  Kiss.jar, abcl.jar, and
+# commons-*.jar are not downloaded and must be in the repository.
 admin/libs/bcprov-*.jar
-admin/libs/commons-compress-*.jar
-admin/libs/commons-io-*.jar
-admin/libs/commons-lang3-*.jar
 
 # Built packages.  These are the output of packaging/*/build-*.sh and are
 # rebuilt on demand; the server RPM alone is ~70 MB.

@@ -17,7 +17,7 @@
 #
 set -u
 
-SERVER="${1:-http://localhost:8001}"
+SERVER="${1:-http://localhost:8701}"
 IMAGE="localhost/sd-fedora-systemd:44"   # built by Containerfile.fedora-systemd
 CTR="sd-phase2-$$"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"

@@ -22,7 +22,7 @@
 #
 set -u
 
-SERVER="${1:-http://localhost:8001}"
+SERVER="${1:-http://localhost:8701}"
 IMAGE="registry.fedoraproject.org/fedora:44"
 CTR="sd-phase0-$$"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"

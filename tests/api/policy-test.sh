@@ -19,7 +19,7 @@
 #
 set -uo pipefail
 
-BASE="${1:-http://localhost:8001}"
+BASE="${1:-http://localhost:8701}"
 ADMIN="${TUX_ADMIN_USER:-admin}"
 ADMIN_PW="${TUX_ADMIN_PW:-}"
 

@@ -5,8 +5,11 @@ desktops and servers. The product plan is `../tuxdom-plan.md`
 (Version 1) and `...-v2-plan.md` (Version 2). The engineering plan is
 `../IMPLEMENTATION-PLAN.md` — read it before changing the architecture.
 
-`AI/KnowledgeBase.md` is the generic Kiss framework reference and must stay identical to
-canonical Kiss. Everything application-specific belongs in this file.
+Kiss is `libs/Kiss.jar`, not source. `./bld` unpacks `AI/KnowledgeBase.md` (the generic Kiss
+framework reference), `src/main/frontend/kiss/`, and Kiss's files in `src/main/frontend/lib/`
+from it. Those are ignored by git and must not be edited here; change them in Kiss. To upgrade,
+run `./upgrade-kiss <path>/Tuxdom/admin` in a clone of Kiss. After a fresh clone of Tuxdom, run
+`./bld libs` once. Everything application-specific belongs in this file.
 
 ## Repository layout
 
@@ -38,8 +41,8 @@ not built by `bld`.
   — `PosixIds` never reuses an id, because reuse would let a new person inherit a deleted
   user's files on every managed computer.
 - **Ed25519** comes from the JDK's own provider (Java 15+). Bouncy Castle is in
-  `Tasks.java` for **Argon2id only** — that is the sole dependency added to the framework
-  build.
+  `Tasks.java` for **Argon2id only** — that is the sole dependency added to those of
+  Kiss.
 
 ## The two APIs
 
@@ -180,7 +183,7 @@ create the directory — so on a fresh server the first scheduled backup failed 
 ```
 createdb/role: tuxdom / tuxdom      (password in application.ini, gitignored)
 psql -U tuxdom -d tuxdom -f admin/schema.sql
-cd admin && ./bld build && ./bld start-backend  # console on :8001, frontend dev :8000
+cd admin && ./bld build && ./bld start-backend  # console on :8701, frontend dev :8700
 cd client && make                               # runs link-check automatically
 ```
 
@@ -188,6 +191,8 @@ First start writes `admin/src/main/backend/first-admin-password.txt` (0600) with
 generated password. It is written to a **file**, not just logged: the root log level
 defaults to `error`, so a `logger.warn` would be silently discarded, and this is the only
 copy of that credential.
+
+The development ports are 8700-8703 (`portBase` in `Tasks.java`). An installed server uses 8001.
 
 Tests: `tests/api/agent-api-test.sh` (24 checks, independent openssl/curl implementation of
 the wire protocol — deliberately not written against the agent, so agent and server cannot
@@ -535,16 +540,12 @@ passed the first time when they were written — see item 25.
     an identity and access product should not ship dead sample code it deleted, and the
     mechanism would have shipped anything else deleted later.
 
-    The fix is a prune rather than the obvious "empty the destination and copy again",
-    which is why it sat unfixed. A deployed `WEB-INF/backend` accumulates files no source
-    tree contains — `oauth.db`, `DB.sqlite`, `first-admin-password.txt`,
-    `last-backup.json`, and **`policy-signing.key`**. Deleting that key invalidates every
-    enrolled computer and is recoverable only from backup, so a build must not be able to
-    cause it. `Tasks.pruneTree` removes a file only when the source tree that owns it no
-    longer has it, never when it matches `RUNTIME_STATE`, and prints every removal. Each
-    copy is pruned against its own source so ownership is explicit; `WEB-INF/classes` is
-    deliberately left alone, because compiled output is not one file per source and a prune
-    there would delete live inner classes.
+    The build now keeps a list of the files it puts in `work/exploded` and in the local
+    Tomcat, and removes the ones whose source is gone. This is part of Kiss. It never
+    removes a file it did not put there, which matters because a deployed
+    `WEB-INF/backend` accumulates files no source tree contains, among them
+    **`policy-signing.key`**: deleting that key invalidates every enrolled computer and is
+    recoverable only from backup.
 
 24. **The server package shipped this machine's secrets.** The WAR — and therefore the RPM
     and the .deb — contained `WEB-INF/backend/application.ini` (the development database
@@ -564,8 +565,8 @@ passed the first time when they were written — see item 25.
     file is absent, which is development. They were never read, only distributed — to
     anyone who obtained the package.
 
-    Fixed in `Tasks.war()`: the files are removed from the staging directory before
-    `createJar`, and `assertNoSecrets` reopens the finished artifact and checks. Removal
+    Fixed in `Tasks.java`: `afterStage` removes the files from the staging directory when a
+    WAR is being made, and `assertNoSecrets` reopens the finished artifact and checks. Removal
     alone is easy to defeat by accident; the check is the durable part, in the same spirit
     as the client Makefile's `link-check`. Verified on a real install: the server is
     healthy with no `application.ini` in the WAR at all, its own signing key untouched,
@@ -615,20 +616,11 @@ passed the first time when they were written — see item 25.
     pinned certificate — and give the re-join command. Found by
     `tests/vm/operational-hazards-test.sh`, which now asserts the distinction.
 
-28. **Stale compiled classes, and why the obvious prune is wrong.** A deleted `.java` left
-    its `.class` in the staging directory and therefore in the WAR — and Kiss discovers
-    servlets by annotation scanning, so a deleted `@WebServlet` class still on the
-    classpath still registers its endpoint. That is the same shape as item 23, one layer
-    down. Matching class files to sources by name is not enough: inner, anonymous and
-    local classes have no source of their own (they map to the top-level name before the
-    first `$`), and a file may declare a *second* top-level type — `Foo.java` containing
-    `class Helper` produces `Helper.class` with no `Helper.java` to find. Deleting that
-    breaks the build. `pruneStaleClasses` therefore also scans sources for a declaration of
-    the name in the same package and keeps anything it cannot rule out, and refuses
-    entirely if more than half the output looks stale, which means the source roots are
-    wrong rather than the output. Verified both ways: a secondary top-level class survives
-    while its file exists, all of it goes when the file is deleted, and the brake fires on
-    a deliberately incomplete root list.
+28. **Stale compiled classes.** A deleted `.java` left its `.class` in the staging directory
+    and therefore in the WAR — and Kiss discovers servlets by annotation scanning, so a
+    deleted `@WebServlet` class still on the classpath still registers its endpoint. That is
+    the same shape as item 23, one layer down. When a source file is deleted, Kiss's build
+    compiles everything again, because class files cannot be matched to sources by name.
 
 ### Not done
 

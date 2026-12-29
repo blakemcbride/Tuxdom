@@ -12,7 +12,7 @@
 #
 set -u
 
-BASE="${1:-http://localhost:8001}"
+BASE="${1:-http://localhost:8701}"
 PASS=0
 FAIL=0
 ok()  { echo "  PASS  $1"; PASS=$((PASS+1)); }

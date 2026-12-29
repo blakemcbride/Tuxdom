@@ -15,7 +15,7 @@
 #
 set -u
 
-SERVER="${1:-http://localhost:8001}"
+SERVER="${1:-http://localhost:8701}"
 IMAGE="localhost/sd-fedora-systemd:44"
 CTR="sd-p4-$$"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"

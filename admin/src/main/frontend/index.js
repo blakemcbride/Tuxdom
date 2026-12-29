@@ -20,9 +20,9 @@ Utils.afterComponentsLoaded(async function () {
         Server.setURL(url);
     } else if (window.location.protocol === "file:") {
         //  Electron desktop frontend.  The back end is one above the port
-        //  block base in Tasks.java (default base 8000 -> back end 8001);
+        //  block base in Tasks.java (default base 8700 -> back end 8701);
         //  set SystemInfo.backendUrl instead if this application differs.
-        Server.setURL('http://localhost:8001');
+        Server.setURL('http://localhost:8701');
     } else if (window.location.protocol === "http:" && window.location.port >= 8000) {
         //  Development environment: this page came from the front-end static
         //  server.  Under the Kiss port-block convention (see setPortBase in

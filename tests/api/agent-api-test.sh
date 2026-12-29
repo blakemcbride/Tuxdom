@@ -11,7 +11,7 @@
 #
 set -u
 
-BASE="${1:-http://localhost:8001}"
+BASE="${1:-http://localhost:8701}"
 WORK="$(mktemp -d)"
 #  ONE exit trap for the whole suite.  bash does not stack them -- a second
 #  `trap ... EXIT` anywhere below would silently replace this one and the
